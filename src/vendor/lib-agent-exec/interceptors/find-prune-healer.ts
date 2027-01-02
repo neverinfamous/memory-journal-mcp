@@ -1,6 +1,6 @@
 // @ts-nocheck
 import { convertToWslPath } from '../command-utils.js';
-import { GREP_EXCLUDE_DIRS } from './grep-exclusions.js';
+import { FIND_PRUNE_DIRS } from './grep-exclusions.js';
 import type { ExecutionContext } from './types.js';
 import { ANSI_RESET, ANSI_WARN, sanitizeBannerToken } from '../ansi.js';
 
@@ -9,7 +9,7 @@ export const FIND_NAME_FLAG_SET: ReadonlySet<string> = new Set([
 ]);
 export const FIND_EXEC_ONLY_SET: ReadonlySet<string> = new Set(['-exec', '-execdir', '-ok', '-okdir']);
 
-const FIND_ACTION_SET: ReadonlySet<string> = new Set([
+export const FIND_ACTION_SET: ReadonlySet<string> = new Set([
   '-print', '-print0', '-printf', '-quit', '-exec', '-execdir', '-ok', '-okdir',
   '-delete', '-ls', '-fls', '-fprint', '-fprint0', '-fprintf',
 ]);
@@ -31,33 +31,40 @@ function syncFindPayloadArgs(ctx: ExecutionContext): void {
   if (ctx.payload.type === 'command') ctx.payload.args = ctx.args;
 }
 
-const FIND_ONE_ARG_PREDICATE_SET: ReadonlySet<string> = new Set([
-  '-maxdepth', '-mindepth', '-D', '-type', '-xtype', '-name', '-iname', '-path', '-ipath',
-  '-wholename', '-iwholename', '-regex', '-iregex', '-lname', '-ilname', '-size', '-mtime',
+export const FIND_NEWER_XY_RE = /^-newer[a-zA-Z]{2}$/;
+export const FIND_ONE_ARG_PREDICATES: ReadonlySet<string> = new Set([
+  ...FIND_NAME_FLAG_SET,
+  '-maxdepth', '-mindepth', '-D', '-type', '-xtype', '-size', '-mtime',
   '-ctime', '-atime', '-mmin', '-cmin', '-amin', '-perm', '-user', '-group', '-uid', '-gid',
   '-newer', '-anewer', '-cnewer', '-used', '-links', '-inum', '-samefile', '-printf',
-  '-fprint', '-fprint0', '-fls', '-fstype', '-context', '-files0-from',
+  '-fprint', '-fprint0', '-fls', '-fstype', '-regextype', '-context', '-files0-from', '-f',
 ]);
 
-function findFindTargetPath(args: string[], filterIdx: number): string {
-  for (let i = 0; i < args.length; i++) {
+// [INTENT]: Separates POSIX/GNU `find` pre-path options (`-H`, `-L`, `-P`, `-D <opt>`, `-O<n>`) into `prePathOpts` so they stay ahead of `targetPaths`.
+function collectFindPrePathAndTargets(
+  scanArgs: readonly string[], filterIdx: number,
+): { prePathOpts: string[]; targetPaths: string[] } {
+  const prePathOpts: string[] = [];
+  const targetPaths: string[] = [];
+  for (let i = 0; i < scanArgs.length; i++) {
     if (i === filterIdx) { i += 1; continue; }
-    const arg = args[i];
-    if (arg === undefined) continue;
-    const low = arg.toLowerCase();
-    if (low === '-fprintf') {
-      if (i + 1 !== filterIdx) i += (i + 2 !== filterIdx ? 2 : 1);
+    const a = scanArgs[i];
+    if (a === undefined) continue;
+    if (a === '-fprintf') { i += 2; continue; }
+    if (a === '-D') {
+      prePathOpts.push(a);
+      const opt = scanArgs[i + 1];
+      if (opt !== undefined) prePathOpts.push(opt);
+      i += 1;
       continue;
     }
-    if (FIND_ONE_ARG_PREDICATE_SET.has(arg) || FIND_ONE_ARG_PREDICATE_SET.has(low)) {
-      if (i + 1 !== filterIdx) i += 1;
-      continue;
-    }
-    if (!arg.startsWith('-') && !(arg.startsWith('/') && !arg.startsWith('/mnt/') && WIN_FIND_SWITCH_RE.test(arg))) {
-      return convertToWslPath(arg);
+    if (FIND_ONE_ARG_PREDICATES.has(a) || FIND_ONE_ARG_PREDICATES.has(a.toLowerCase()) || FIND_NEWER_XY_RE.test(a)) { i += 1; continue; }
+    if (a === '-H' || a === '-L' || a === '-P' || FIND_OPT_LEVEL_RE.test(a)) { prePathOpts.push(a); continue; }
+    if (!a.startsWith('-') && !(a.startsWith('/') && !a.startsWith('/mnt/') && WIN_FIND_SWITCH_RE.test(a))) {
+      targetPaths.push(convertToWslPath(a));
     }
   }
-  return '.';
+  return { prePathOpts, targetPaths };
 }
 
 export function rewritePowerShellFindFilter(ctx: ExecutionContext): boolean {
@@ -68,6 +75,8 @@ export function rewritePowerShellFindFilter(ctx: ExecutionContext): boolean {
     const arg = ctx.args[i];
     if (arg === undefined) continue;
     if (FIND_EXEC_STOP_SET.has(arg)) { execStopIdx = i; break; }
+    if (arg === '-fprintf') { i += 2; continue; }
+    if (FIND_ONE_ARG_PREDICATES.has(arg) || FIND_ONE_ARG_PREDICATES.has(arg.toLowerCase()) || FIND_NEWER_XY_RE.test(arg)) { i += 1; continue; }
     const c0 = arg.charCodeAt(0);
     if ((c0 === 45 && (arg.length === 2 || arg.length >= 7)) || (c0 === 47 && arg.length === 2)) {
       const low = arg.toLowerCase();
@@ -80,18 +89,54 @@ export function rewritePowerShellFindFilter(ctx: ExecutionContext): boolean {
   const pattern = ctx.args[filterIdx + 1];
   if (pattern === undefined) return false;
   const scanArgs = execStopIdx === -1 ? ctx.args : ctx.args.slice(0, execStopIdx);
-  const newArgs = [findFindTargetPath(scanArgs, filterIdx)];
-  if (!hasRecurse) newArgs.push('-maxdepth', '1');
+  const { prePathOpts, targetPaths } = collectFindPrePathAndTargets(scanArgs, filterIdx);
+  const newArgs = [...prePathOpts, ...(targetPaths.length > 0 ? targetPaths : ['.'])];
+  let hasMaxdepth = false;
+  for (let i = 0; i < scanArgs.length; i++) {
+    if (i === filterIdx) { i += 1; continue; }
+    const arg = scanArgs[i];
+    if (arg === undefined) continue;
+    const low = arg.toLowerCase();
+    if (PS_RECURSE_FLAG_SET.has(low)) continue;
+    if (arg === '-D') { i += 1; continue; }
+    if (arg === '-H' || arg === '-L' || arg === '-P' || FIND_OPT_LEVEL_RE.test(arg)) continue;
+    if (arg === '-fprintf') {
+      const a1 = scanArgs[i + 1];
+      const a2 = scanArgs[i + 2];
+      newArgs.push(arg);
+      if (a1 !== undefined) newArgs.push(a1);
+      if (a2 !== undefined) newArgs.push(a2);
+      i += 2;
+      continue;
+    }
+    if (FIND_ONE_ARG_PREDICATES.has(arg) || FIND_ONE_ARG_PREDICATES.has(low) || FIND_NEWER_XY_RE.test(arg)) {
+      if (low === '-maxdepth') hasMaxdepth = true;
+      newArgs.push(arg);
+      const val = scanArgs[i + 1];
+      if (val !== undefined) newArgs.push(val);
+      i += 1;
+      continue;
+    }
+    // [INVARIANT]: Drop Windows dir/find switches (e.g., `/a-d`) during POSIX find translation; only forward POSIX `-` predicates.
+    if (arg.startsWith('-')) {
+      newArgs.push(arg);
+    }
+  }
+  if (!hasRecurse && !hasMaxdepth) newArgs.push('-maxdepth', '1');
   newArgs.push('-name', pattern);
+  if (execStopIdx !== -1) newArgs.push(...ctx.args.slice(execStopIdx));
   ctx.args = newArgs;
   syncFindPayloadArgs(ctx);
-  return !hasRecurse;
+  // [INVARIANT]: Return true only when -maxdepth 1 was injected (non-recursive) and no trailing action/guardable stop exists.
+  return !hasRecurse && !hasMaxdepth && execStopIdx === -1;
 }
 
 function stripFindTrailingWildcard(targetPath: string, banners: string[]): string {
   if (!targetPath.endsWith('/*') && !targetPath.endsWith('\\*')) return targetPath;
   banners.push(`\n${ANSI_WARN}   🛠️ AUTONOMOUS HEALING: Stripping trailing wildcard from find root path '${sanitizeBannerToken(targetPath)}' to prevent literal glob failure... (Frictionless Recovery)${ANSI_RESET}`);
-  return targetPath.slice(0, -2) || '.';
+  const stripped = targetPath.slice(0, -2);
+  if (/^[a-zA-Z]:$/.test(stripped)) return targetPath.slice(0, -1);
+  return stripped || (targetPath.startsWith('/') ? '/' : '.');
 }
 
 interface FindTargetSplit {
@@ -111,10 +156,15 @@ function splitFindTargets(args: string[]): FindTargetSplit {
   const targetPaths: string[] = [];
   let firstFlagIdx = -1;
   let i = 0;
+  let sawDoubleDash = false;
   while (i < args.length) {
     const arg = args[i];
     if (arg === undefined) { i++; continue; }
-    if (isFindPrePathOpt(arg)) { prePathOpts.push(arg); i++; continue; }
+    if (isFindPrePathOpt(arg) || arg === '--') {
+      prePathOpts.push(arg); i++;
+      if (arg === '--') { sawDoubleDash = true; break; }
+      continue;
+    }
     if (arg === '-D' && i + 1 < args.length) {
       const opt = args[i + 1];
       prePathOpts.push(arg);
@@ -127,6 +177,11 @@ function splitFindTargets(args: string[]): FindTargetSplit {
   for (; i < args.length; i++) {
     const arg = args[i];
     if (arg === undefined) continue;
+    if (sawDoubleDash && targetPaths.length === 0) {
+      targetPaths.push(arg);
+      sawDoubleDash = false;
+      continue;
+    }
     if (arg.startsWith('-') || arg === '(' || arg === '!' || arg === '\\(') {
       firstFlagIdx = i;
       break;
@@ -151,8 +206,20 @@ function collectExplicitFindTargetSegs(args: readonly string[], effectivePaths: 
   for (const targetPath of effectivePaths) addSegs(targetPath);
   for (let i = 0; i < args.length - 1; i++) {
     const a = args[i]?.toLowerCase();
+    if (a === undefined) continue;
+    if (a === '-fprintf') { i += 2; continue; }
+    if (FIND_EXEC_ONLY_SET.has(a)) {
+      let j = i + 1;
+      while (j < args.length) {
+        const tok = args[j];
+        if (tok === ';' || (tok === '+' && j > i + 1 && args[j - 1] === '{}')) break;
+        j++;
+      }
+      i = j;
+      continue;
+    }
     const val = args[i + 1];
-    if (a !== undefined && FIND_PATH_PREDICATES.has(a) && val !== undefined) addSegs(val);
+    if (FIND_PATH_PREDICATES.has(a) && val !== undefined) addSegs(val);
   }
   return segs;
 }
@@ -177,7 +244,20 @@ function buildFindPruneClause(dirsToPrune: string[]): string[] {
 
 function hasTopLevelOr(args: readonly string[]): boolean {
   let depth = 0;
-  for (const a of args) {
+  for (let i = 0; i < args.length; i++) {
+    const a = args[i];
+    if (a === undefined) break;
+    if (a === '-fprintf') { i += 2; continue; }
+    if (FIND_EXEC_ONLY_SET.has(a)) {
+      i++;
+      while (i < args.length) {
+        const t = args[i];
+        if (t === ';' || (t === '+' && args[i - 1] === '{}')) break;
+        i++;
+      }
+      continue;
+    }
+    if (FIND_ONE_ARG_PREDICATES.has(a) || FIND_NEWER_XY_RE.test(a)) { i++; continue; }
     if (a === '(' || a === '\\(') depth++;
     else if (a === ')' || a === '\\)') depth = Math.max(0, depth - 1);
     else if (depth === 0 && (a === '-o' || a === '-or')) return true;
@@ -185,6 +265,7 @@ function hasTopLevelOr(args: readonly string[]): boolean {
   return false;
 }
 
+// [SIDE-EFFECT]: Mutates ctx.args in place; returns whether pruning must be skipped (not whether edits occurred).
 export function healFindPrePrunePasses(ctx: ExecutionContext): boolean {
   const args = ctx.args;
   let execIdx = -1;
@@ -197,12 +278,31 @@ export function healFindPrePrunePasses(ctx: ExecutionContext): boolean {
   for (let i = 0; i < args.length; i++) {
     const arg = args[i];
     if (arg === undefined) continue;
-    if (execIdx === -1 && FIND_PRUNE_SKIP_FLAGS.has(arg)) hasPruneSkipFlag = true;
+    if (execOnlyIdx === -1 && arg === '-type' && i + 1 < args.length) {
+      const typeVal = args[i + 1];
+      if (typeVal === 'file') { args[i + 1] = 'f'; mutated = true; }
+      else if (typeVal === 'dir' || typeVal === 'directory') { args[i + 1] = 'd'; mutated = true; }
+      else if (typeVal !== undefined && !FIND_TYPE_SPEC_RE.test(typeVal)) {
+        args[i] = '-name';
+        mutated = true;
+        healingBanners.push(`\n${ANSI_WARN}   🛠️ AUTONOMOUS HEALING: 'find -type ${sanitizeBannerToken(typeVal)}' is invalid. Rewriting to '-name ${sanitizeBannerToken(typeVal)}'... (Frictionless Recovery)${ANSI_RESET}`);
+      }
+      i++;
+      continue;
+    }
+    if (execOnlyIdx === -1 && arg === '-fprintf' && i + 2 < args.length) {
+      i += 2;
+      continue;
+    }
+    if (execOnlyIdx === -1 && FIND_PRUNE_SKIP_FLAGS.has(arg)) hasPruneSkipFlag = true;
+    if (execOnlyIdx === -1 && (FIND_ONE_ARG_PREDICATES.has(arg) || FIND_ONE_ARG_PREDICATES.has(arg.toLowerCase()) || FIND_NEWER_XY_RE.test(arg))) {
+      if (i + 1 < args.length) i++;
+      continue;
+    }
     if (execOnlyIdx === -1 && FIND_EXEC_ONLY_SET.has(arg)) {
       execOnlyIdx = i;
       if (arg === '-exec' || arg === '-execdir') execIdx = i;
-    } else if (execIdx === -1 && (arg === '-exec' || arg === '-execdir')) {
-      execIdx = i;
+      continue;
     }
     if (execIdx !== -1 && i > execIdx) {
       if (arg === ';' || (arg === '+' && i > execIdx + 1 && args[i - 1] === '{}')) {
@@ -213,25 +313,17 @@ export function healFindPrePrunePasses(ctx: ExecutionContext): boolean {
         mutated = true;
         hasEmptyExecArg = true;
       }
-    } else if (execOnlyIdx !== -1 && i > execOnlyIdx) {
+      continue;
+    }
+    if (execOnlyIdx !== -1 && i > execOnlyIdx) {
       if (arg === ';' || (arg === '+' && i > execOnlyIdx + 1 && args[i - 1] === '{}')) {
         execOnlyIdx = -1;
-      }
-    }
-    if (execOnlyIdx === -1 && arg === '-type' && i + 1 < args.length) {
-      const typeVal = args[i + 1];
-      if (typeVal === 'file') { args[i + 1] = 'f'; mutated = true; }
-      else if (typeVal === 'dir' || typeVal === 'directory') { args[i + 1] = 'd'; mutated = true; }
-      else if (typeVal !== undefined && !FIND_TYPE_SPEC_RE.test(typeVal)) {
-        args[i] = '-name';
-        mutated = true;
-        healingBanners.push(`\n${ANSI_WARN}   🛠️ AUTONOMOUS HEALING: 'find -type ${sanitizeBannerToken(typeVal)}' is invalid. Rewriting to '-name ${sanitizeBannerToken(typeVal)}'... (Frictionless Recovery)${ANSI_RESET}`);
       }
       continue;
     }
     if (execOnlyIdx === -1 && missingNameIdx === -1 && i >= 1 && !arg.startsWith('-') && arg !== '(' && arg !== '!' && arg !== '\\(') {
       const prev = args[i - 1];
-      if (prev !== '-D' && (prev === undefined || (!FIND_NAME_FLAG_SET.has(prev) && !FIND_FORMAT_PREV_SET.has(prev)))) {
+      if (prev !== '-D' && args[i - 2] !== '-fprintf' && (prev === undefined || (!FIND_NAME_FLAG_SET.has(prev) && !FIND_FORMAT_PREV_SET.has(prev)))) {
         if (!arg.includes('/') && !arg.includes('\\') && (arg.includes('*') || arg.includes('?'))) missingNameIdx = i;
       }
     }
@@ -252,6 +344,19 @@ export function healFindPrePrunePasses(ctx: ExecutionContext): boolean {
   return hasPruneSkipFlag;
 }
 
+function hasFindAction(args: readonly string[]): boolean {
+  for (let i = 0; i < args.length; i++) {
+    const arg = args[i];
+    if (arg === undefined) continue;
+    if (FIND_ACTION_SET.has(arg)) return true;
+    if (FIND_ONE_ARG_PREDICATES.has(arg) || FIND_ONE_ARG_PREDICATES.has(arg.toLowerCase()) || FIND_NEWER_XY_RE.test(arg)) {
+      if (i + 1 < args.length) i++;
+    }
+  }
+  return false;
+}
+
+// [INVARIANT]: Parenthesize top-level `-o` expressions and append `-print` when no explicit action exists to preserve `-prune -o` precedence; raises unset/positive `<= 30000` `timeoutMs` to `60000`.
 function applyBroadFindPrune(
   ctx: ExecutionContext,
   prePathOpts: string[],
@@ -260,7 +365,7 @@ function applyBroadFindPrune(
   dirsToPrune: string[],
 ): void {
   if (dirsToPrune.length === 0) return;
-  const hasAction = restOfArgs.some((arg) => FIND_ACTION_SET.has(arg));
+  const hasAction = hasFindAction(restOfArgs);
   const groupedOr = restOfArgs.length > 0 && hasTopLevelOr(restOfArgs) ? ['(', ...restOfArgs, ')'] : restOfArgs;
   const finalRest = hasAction ? groupedOr : (groupedOr.length === 0 ? ['-print'] : [...groupedOr, '-print']);
   ctx.args = [...prePathOpts, ...effectivePaths, ...buildFindPruneClause(dirsToPrune), ...finalRest];
@@ -268,7 +373,7 @@ function applyBroadFindPrune(
   if (ctx.payload.timeoutMs === undefined || (ctx.payload.timeoutMs > 0 && ctx.payload.timeoutMs <= 30000)) {
     ctx.payload.timeoutMs = 60000;
   }
-  console.error(`\n${ANSI_WARN}   🛠️ AUTONOMOUS HEALING: Recursive find on mounted filesystem detected. Auto-injecting directory pruning for node_modules, .git, and cache dirs to prevent timeouts... (Frictionless Recovery)${ANSI_RESET}`);
+  console.error(`\n${ANSI_WARN}   🛠️ AUTONOMOUS HEALING: Recursive find on mounted filesystem detected. Auto-injecting directory pruning for ${dirsToPrune.join(', ')} to prevent timeouts... (Frictionless Recovery)${ANSI_RESET}`);
 }
 
 function hasQuickBroadOrWildcardFindTarget(args: readonly string[]): boolean {
@@ -278,6 +383,7 @@ function hasQuickBroadOrWildcardFindTarget(args: readonly string[]): boolean {
     const a = args[i];
     if (a === undefined) { i++; continue; }
     if (a === '-H' || a === '-L' || a === '-P' || a.startsWith('-O')) { i++; continue; }
+    if (a === '--') { i++; break; }
     if (a === '-D') { i += 2; continue; }
     break;
   }
@@ -304,6 +410,6 @@ export function injectFindDirectoryPruning(ctx: ExecutionContext): void {
   for (const banner of split.banners) console.error(banner);
   if (!isBroadFindSearch(split.effectivePaths)) return;
   const targetedSegs = collectExplicitFindTargetSegs(ctx.args, split.effectivePaths);
-  const dirsToPrune = GREP_EXCLUDE_DIRS.filter((dir) => !targetedSegs.has(dir.toLowerCase()));
+  const dirsToPrune = FIND_PRUNE_DIRS.filter((dir) => !targetedSegs.has(dir.toLowerCase()));
   applyBroadFindPrune(ctx, split.prePathOpts, split.effectivePaths, split.restOfArgs, dirsToPrune);
 }

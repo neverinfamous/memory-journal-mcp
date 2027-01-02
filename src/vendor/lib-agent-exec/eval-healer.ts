@@ -4,10 +4,11 @@ import { normalizeToolBasename } from './argv/tool-specs.js';
 import { isPwsh, isCmd } from './command-utils.js';
 import { buildNonCodeSpans, createCodeScanState, isIndexInSpans, stepCodeScanState, type CodeScanState } from './quote-spans.js';
 import type { ExecPayload } from './schema.js';
-import { ANSI_RESET, ANSI_WARN } from './ansi.js';
+import { ANSI_RESET, ANSI_WARN, sanitizeBannerToken } from './ansi.js';
 
 export { createCodeScanState, stepCodeScanState, type CodeScanState };
 export { healStrippedSqlTemplateLiterals } from './eval-sql-healer.js';
+export { wrapCodeInAsyncIife } from './eval-iife-wrapper.js';
 
 export interface EvalExecutionTarget {
   effectiveInterpreter: string;
@@ -46,6 +47,7 @@ function hasPosixShellShebangAt(source: string, startIdx: number): boolean {
 
 function isShellCommandLine(source: string, start: number, end: number): boolean {
   let wEnd = start;
+  // [INVARIANT]: Keep the 8-char scan cap `>=` the longest command in `SHELL_COMMANDS_SET` (currently 7 chars) so longer entries are never silently missed.
   const maxWordEnd = Math.min(end, start + 8);
   while (wEnd < maxWordEnd) {
     const ch = source.charCodeAt(wEnd);
@@ -65,7 +67,7 @@ function isShellCommandLine(source: string, start: number, end: number): boolean
   return SHELL_COMMANDS_SET.has(word) && (afterWs >= end || source.charCodeAt(afterWs) !== 61);
 }
 const SHELL_TS_INDICATOR_RE = /\b(?:type|interface|enum|class)\s+[A-Z]/;
-const SHELL_OPERATORS_RE = /(?:&&|\|\||(?<![|<>=!])\|(?![|=])|(?:^|\s)\d*>{1,2}\s+\S)/;
+const SHELL_OPERATORS_RE = /(?:&&|\|\||(?<![|<>=!])\|(?![|=])|(?:^|\s)\d*>{1,2}\s+\S)/g;
 const PYTHON_CODE_RE = /^(?:import\s+[a-zA-Z0-9_]+|from\s+[a-zA-Z0-9_]+\s+import|def\s+[a-zA-Z0-9_]+\s*\(|class\s+[a-zA-Z0-9_]+[:(]|print\s*\()/;
 const PS_VAR_REGEX = /\$(?:PSScriptRoot|PSVersionTable|LASTEXITCODE|ErrorActionPreference|ProgressPreference)\b/gi;
 type CodeSpan = { start: number; end: number };
@@ -107,6 +109,18 @@ function computeEvalNonCodeSpans(code: string): readonly CodeSpan[] {
   return SPAN_DELIM_RE.test(code) ? buildNonCodeSpans(code, { includeHashComments: true, includeSlashComments: true, includeRegexLiterals: false }) : EMPTY_SPANS;
 }
 
+function hasUnquotedShellOperator(code: string, s: number, e: number, getSpans: () => readonly CodeSpan[]): boolean {
+  const line = code.slice(s, e);
+  SHELL_OPERATORS_RE.lastIndex = 0;
+  let m: RegExpExecArray | null;
+  while ((m = SHELL_OPERATORS_RE.exec(line)) !== null) {
+    let opOffset = s + m.index;
+    while (opOffset < e && isWsCode(code.charCodeAt(opOffset))) opOffset++;
+    if (!isIndexInSpans(getSpans(), opOffset)) return true;
+  }
+  return false;
+}
+
 function classifyShellPsAndJsWithSpans(
   code: string,
   precomputedSpans?: readonly CodeSpan[],
@@ -122,7 +136,7 @@ function classifyShellPsAndJsWithSpans(
   if (fc >= 97 && fc <= 122) {
     const nl = trimmed.indexOf('\n');
     const [, end1] = trimLineBounds(trimmed, 0, nl === -1 ? trimmed.length : nl);
-    checkedFirstLineStart = code.indexOf(trimmed.charAt(0));
+    checkedFirstLineStart = firstNonWs;
     if (isShellCommandLine(trimmed, 0, end1)) {
       const res: EvalClassification = { isShell: true, isPs: false, isJs: false, isPy: false };
       return precomputedSpans !== undefined ? { res, spans: precomputedSpans } : { res };
@@ -143,7 +157,7 @@ function classifyShellPsAndJsWithSpans(
     if (nlIdx === -1) break;
     lineStart = nlIdx + 1;
   }
-  if (isPowerShellCode(code, computedSpans)) return wrapRes({ isShell: false, isPs: true, isJs: false, isPy: false });
+  if (isPowerShellCode(code, computedSpans, (s) => { computedSpans = s; })) return wrapRes({ isShell: false, isPs: true, isJs: false, isPy: false });
   if (isJavaScriptOrTypeScriptCode(code, computedSpans)) return wrapRes({ isShell: false, isPs: false, isJs: true, isPy: false });
   if (PYTHON_CODE_RE.test(trimmed)) return wrapRes({ isShell: false, isPs: false, isJs: false, isPy: true });
   if (SHELL_TS_INDICATOR_RE.test(trimmed) || trimmed.includes('=>')) return wrapRes({ isShell: false, isPs: false, isJs: false, isPy: false });
@@ -151,7 +165,7 @@ function classifyShellPsAndJsWithSpans(
   for (lineStart = 0; lineStart <= len;) {
     const nlIdx = code.indexOf('\n', lineStart);
     const [s, e] = trimLineBounds(code, lineStart, nlIdx === -1 ? len : nlIdx);
-    if (s < e && code.charCodeAt(s) !== 35 && !(code.charCodeAt(s) === 47 && (code.charCodeAt(s + 1) === 47 || code.charCodeAt(s + 1) === 42)) && SHELL_OPERATORS_RE.test(code.slice(s, e)) && !isIndexInSpans(getSpans(), s)) {
+    if (s < e && code.charCodeAt(s) !== 35 && !(code.charCodeAt(s) === 47 && (code.charCodeAt(s + 1) === 47 || code.charCodeAt(s + 1) === 42)) && hasUnquotedShellOperator(code, s, e, getSpans)) {
       return wrapRes({ isShell: true, isPs: false, isJs: false, isPy: false });
     }
     if (nlIdx === -1) break;
@@ -178,12 +192,22 @@ export function isPythonCode(code: string): boolean { return PYTHON_CODE_RE.test
 
 const PS_CMDLET_REGEX = /(?:^|[;\n|&({])[ \t]*(?:Get|Set|New|Remove|Start|Stop|Restart|Select|Test|Invoke|Clear|Copy|Move|Write|Add|Enter|Exit|Find|Format|Measure|Read|Reset|Resume|Search|Show|Split|Switch|Wait)-(?:[A-Za-z]+)\b/g;
 
-export function isPowerShellCode(code: string, precomputedSpans?: readonly CodeSpan[]): boolean {
+export function isPowerShellCode(
+  code: string,
+  precomputedSpans?: readonly CodeSpan[],
+  onSpansComputed?: (spans: readonly CodeSpan[]) => void,
+): boolean {
   const checkCmdlet = code.includes('-');
   const checkVar = code.includes('$');
   if (!checkCmdlet && !checkVar) return false;
   let spans = precomputedSpans;
-  const getSpans = (): readonly CodeSpan[] => (spans ??= computeEvalNonCodeSpans(code));
+  const getSpans = (): readonly CodeSpan[] => {
+    if (spans === undefined) {
+      spans = computeEvalNonCodeSpans(code);
+      onSpansComputed?.(spans);
+    }
+    return spans;
+  };
   if (checkCmdlet) {
     PS_CMDLET_REGEX.lastIndex = 0;
     let m: RegExpExecArray | null;
@@ -198,152 +222,33 @@ export function isPowerShellCode(code: string, precomputedSpans?: readonly CodeS
 }
 
 const TOP_RETURN_JUMP_RE = /[{}'"`/]|\breturn\b/g;
+const TOP_RETURN_HASH_JUMP_RE = /[{}'"`/#]|\breturn\b/g;
 
-export function hasTopLevelReturn(code: string): boolean {
+export function hasTopLevelReturn(code: string, includeHashComments = false): boolean {
   if (!code.includes('return')) return false;
   let depth = 0;
   const scanState = createCodeScanState();
-  TOP_RETURN_JUMP_RE.lastIndex = 0;
+  const re = includeHashComments ? TOP_RETURN_HASH_JUMP_RE : TOP_RETURN_JUMP_RE;
+  re.lastIndex = 0;
   let m: RegExpExecArray | null;
-  while ((m = TOP_RETURN_JUMP_RE.exec(code)) !== null) {
+  while ((m = re.exec(code)) !== null) {
     const i = m.index;
     const nextScanIdx = stepCodeScanState(code, i, scanState);
-    if (nextScanIdx !== null) { TOP_RETURN_JUMP_RE.lastIndex = nextScanIdx + 1; continue; }
+    if (nextScanIdx !== null) { re.lastIndex = nextScanIdx + 1; continue; }
     const tok = m[0];
+    if (includeHashComments && tok === '#') {
+      const nl = code.indexOf('\n', i + 1);
+      re.lastIndex = nl === -1 ? code.length : nl + 1;
+      continue;
+    }
     if (tok === '{') { depth++; continue; }
     if (tok === '}') { if (depth > 0) depth--; continue; }
-    if (depth === 0 && tok === 'return' && (i === 0 || /[\s;]/.test(code[i - 1] ?? ''))) {
+    if (depth === 0 && tok === 'return' && (i === 0 || /[\s;}]/.test(code[i - 1] ?? ''))) {
       const nextCh = code[i + 6];
       if (nextCh === undefined || /[\s;({['"`!~+-]/.test(nextCh)) return true;
     }
   }
   return false;
-}
-
-const isImportWsOrSemi = (c: number): boolean => c === 32 || c === 9 || c === 10 || c === 13 || c === 59;
-const isImportNextChar = (c: number): boolean => c === 32 || c === 9 || c === 10 || c === 13 || c === 123 || c === 39 || c === 34 || c === 42;
-
-function skipInlineWs(code: string, idx: number, limit: number): number {
-  let i = idx;
-  for (; i < limit; i++) {
-    const c = code.charCodeAt(i);
-    if (c !== 32 && c !== 9 && c !== 10 && c !== 13 && c !== 11 && c !== 12) break;
-  }
-  return i;
-}
-
-const IMPORT_ATTR_RE = /(?:with|assert)\s*\{/y;
-const STATIC_IMPORT_CONT_RE = /(?:type\b|[*{]|from(?=[ \t]*['"]))/y;
-const UNCLOSED_IMPORT_STMT_START_RE = /(?:const|let|var|function|async\s+function|class|return|export|import|if|for|while|switch|try|throw)\b/y;
-const SPLIT_IMPORT_JUMP_RE = /[{}[\]]|\bimport\b/g;
-const matchesStickyAfterWs = (re: RegExp, code: string, start: number): boolean => { re.lastIndex = skipInlineWs(code, start, code.length); return re.test(code); };
-
-function findStaticImportEnd(code: string, start: number, spans: readonly CodeSpan[], startSpanIdx: number): { end: number | null; hitEofUnclosed: boolean; skipUntil: number } {
-  const noImport = { end: null, hitEofUnclosed: false, skipUntil: -1 };
-  if ((start > 0 && !isImportWsOrSemi(code.charCodeAt(start - 1))) || start + 6 >= code.length || !isImportNextChar(code.charCodeAt(start + 6))) return noImport;
-  const afterCh = code[skipInlineWs(code, start + 6, Math.min(code.length, start + 38))];
-  if (afterCh === '(' || afterCh === '.' || afterCh === '[') return noImport;
-
-  let sIdx = startSpanIdx, brace = 0, paren = 0, bracket = 0, contLines = 0;
-  let sawSpec = false;
-  for (let j = start + 6; j < code.length; j++) {
-    while (sIdx < spans.length) {
-      const s = spans[sIdx];
-      if (s === undefined || j < s.end) break;
-      sIdx++;
-    }
-    const span = spans[sIdx];
-    if (span !== undefined && j >= span.start && j < span.end) {
-      const q = code.charCodeAt(span.start);
-      if ((q === 34 || q === 39) && brace === 0 && paren === 0 && bracket === 0) sawSpec = true;
-      if (q === 47 && code.charCodeAt(span.start + 1) === 47 && code.charCodeAt(span.end) === 10 && brace === 0 && paren === 0 && bracket === 0 && sawSpec) {
-        if (!matchesStickyAfterWs(IMPORT_ATTR_RE, code, span.end + 1)) return { end: span.end, hitEofUnclosed: false, skipUntil: -1 };
-      }
-      j = span.end - 1;
-      continue;
-    }
-    const ch = code[j];
-    if (!sawSpec && brace === 0 && paren === 0 && bracket === 0 && code.charCodeAt(j) === 105 && code.startsWith('import', j)
-      && (j === 0 || isImportWsOrSemi(code.charCodeAt(j - 1)))
-      && j + 6 < code.length && isImportNextChar(code.charCodeAt(j + 6))) {
-      return { end: null, hitEofUnclosed: false, skipUntil: j };
-    }
-    if (ch === '{') brace++;
-    else if (ch === '}' && brace > 0) brace--;
-    else if (ch === '(') paren++;
-    else if (ch === ')' && paren > 0) paren--;
-    else if (ch === '[') bracket++;
-    else if (ch === ']' && bracket > 0) bracket--;
-    if ((brace > 0 || paren > 0 || bracket > 0) && !sawSpec && (ch === ';' || (ch === '\n' && (++contLines > 64 || matchesStickyAfterWs(UNCLOSED_IMPORT_STMT_START_RE, code, j + 1))))) {
-      return { end: null, hitEofUnclosed: false, skipUntil: j + 1 };
-    }
-    if (brace === 0 && paren === 0 && bracket === 0) {
-      if (ch === ';') return { end: sawSpec ? j + 1 : null, hitEofUnclosed: false, skipUntil: j + 1 };
-      if (ch === '\n' && !sawSpec) {
-        if (++contLines > 4 || !matchesStickyAfterWs(STATIC_IMPORT_CONT_RE, code, j + 1)) {
-          return { end: null, hitEofUnclosed: false, skipUntil: j + 1 };
-        }
-      }
-      if (sawSpec && ch === '\n' && !matchesStickyAfterWs(IMPORT_ATTR_RE, code, j + 1)) return { end: j, hitEofUnclosed: false, skipUntil: -1 };
-    }
-  }
-  const hitEofUnclosed = !sawSpec && (brace > 0 || paren > 0 || bracket > 0 || (code.indexOf(';', start + 6) === -1 && code.indexOf('\n', start + 6) === -1 && code.indexOf("'", start + 6) === -1 && code.indexOf('"', start + 6) === -1));
-  return { end: sawSpec ? code.length : null, hitEofUnclosed, skipUntil: code.length };
-}
-
-function findBlankLineChunkStart(code: string, importIdx: number): number {
-  let k = importIdx - 1;
-  while (k >= 0) { const c = code.charCodeAt(k); if (c !== 32 && c !== 9) break; k--; }
-  return k < 0 || code.charCodeAt(k) === 10 ? k + 1 : importIdx;
-}
-
-function splitTopLevelImportsAndBody(code: string): { imports: string; body: string } {
-  const spans = buildNonCodeSpans(code);
-  const importChunks: string[] = [];
-  const bodyParts: string[] = [];
-  let cursor = 0, braceDepth = 0, bracketDepth = 0, spanIdx = 0, skipUntil = -1, unclosedImportToEof = false;
-  SPLIT_IMPORT_JUMP_RE.lastIndex = 0;
-  let m: RegExpExecArray | null;
-  while ((m = SPLIT_IMPORT_JUMP_RE.exec(code)) !== null) {
-    const i = m.index;
-    while (spanIdx < spans.length) {
-      const span = spans[spanIdx];
-      if (span === undefined || i < span.end) break;
-      spanIdx++;
-    }
-    const activeSpan = spans[spanIdx];
-    if (activeSpan !== undefined && i >= activeSpan.start && i < activeSpan.end) {
-      SPLIT_IMPORT_JUMP_RE.lastIndex = activeSpan.end;
-      continue;
-    }
-    const tok = m[0];
-    if (tok === '{') { braceDepth++; continue; }
-    if (tok === '}') { if (braceDepth > 0) braceDepth--; unclosedImportToEof = false; continue; }
-    if (tok === '[') { bracketDepth++; continue; }
-    if (tok === ']') { if (bracketDepth > 0) bracketDepth--; continue; }
-    if (braceDepth !== 0 || bracketDepth !== 0 || unclosedImportToEof || i < skipUntil) continue;
-    const { end, hitEofUnclosed, skipUntil: nextSkip } = findStaticImportEnd(code, i, spans, spanIdx);
-    if (end === null) {
-      if (hitEofUnclosed) unclosedImportToEof = true;
-      if (nextSkip > skipUntil) skipUntil = nextSkip;
-      continue;
-    }
-    const chunkStart = findBlankLineChunkStart(code, i);
-    if (chunkStart > cursor) bodyParts.push(code.slice(cursor, chunkStart));
-    importChunks.push(code.slice(chunkStart, end).trim());
-    let nextCursor = end;
-    if (code[nextCursor] === '\r') nextCursor++;
-    if (code[nextCursor] === '\n') nextCursor++;
-    cursor = nextCursor;
-    SPLIT_IMPORT_JUMP_RE.lastIndex = nextCursor;
-  }
-  if (cursor < code.length) bodyParts.push(code.slice(cursor));
-  return { imports: importChunks.length > 0 ? `${importChunks.join('\n')}\n\n` : '', body: bodyParts.join('') };
-}
-
-export function wrapCodeInAsyncIife(code: string): string {
-  const { imports, body } = code.includes('import') ? splitTopLevelImportsAndBody(code) : { imports: '', body: code };
-  return `${imports}(async () => {\n${body}\n})().then(res => {\n  if (res !== undefined) console.log(typeof res === 'object' ? JSON.stringify(res, null, 2) : res);\n}).catch(err => {\n  console.error(err);\n  process.exit(1);\n});`;
 }
 
 /**
@@ -392,6 +297,7 @@ function mapInterpreterExtension(interp: string, fallback: string): string {
   return fallback;
 }
 
+// [SIDE-EFFECT]: Mutates p.interpreter and p.target in place and logs healing banners to stderr when switching runtimes.
 export function resolveEvalExecutionTarget(p: Extract<ExecPayload, { type: 'eval' }>): EvalExecutionTarget {
   const rawInterp = p.interpreter?.trim();
   let effectiveInterpreter = rawInterp !== undefined && rawInterp.length > 0 ? rawInterp : undefined;
@@ -405,25 +311,31 @@ export function resolveEvalExecutionTarget(p: Extract<ExecPayload, { type: 'eval
     const classified = classifyEvalCodeCached(p, p.code);
     if (!classified.isShell) {
       const orig = effectiveInterpreter ?? (p.target === 'wsl2' ? 'bash' : 'bun');
-      if (classified.isPs && (p.target === 'wsl2' || currentInterp === 'bash' || currentInterp === 'sh')) {
+      if (classified.isPs && (p.target === 'wsl2' || (!isPwsh(currentInterp) && !isCmd(currentInterp) && currentInterp !== 'bat'))) {
         effectiveInterpreter = 'pwsh'; p.interpreter = 'pwsh'; p.target = 'windows';
-        console.error(`\n${ANSI_WARN}   💡 AGENT HINT: PowerShell cmdlet/code detected in eval payload with shell interpreter '${orig}'.\n   🛠️ AUTONOMOUS HEALING: Automatically switching interpreter to 'pwsh' and target to 'windows'... (Frictionless Recovery)${ANSI_RESET}`);
-      } else if (!classified.isPs && !(p.target !== 'wsl2' && isPwsh(p.interpreter ?? '')) && (classified.isJs || (checkedTopLevelReturn = hasTopLevelReturn(p.code)))) {
+        console.error(`\n${ANSI_WARN}   💡 AGENT HINT: PowerShell cmdlet/code detected in eval payload with shell interpreter '${sanitizeBannerToken(orig)}'.\n   🛠️ AUTONOMOUS HEALING: Automatically switching interpreter to 'pwsh' and target to 'windows'... (Frictionless Recovery)${ANSI_RESET}`);
+      } else if (!classified.isPs && !classified.isPy && !(p.target !== 'wsl2' && isPwsh(currentInterp)) && (classified.isJs || (checkedTopLevelReturn = hasTopLevelReturn(p.code, true)))) {
         const needsWindowsTarget = p.target === 'wsl2' && (/\bbetter-sqlite3\b|(?<![A-Za-z0-9_:])[a-zA-Z]:[/\\]/.test(p.code));
         effectiveInterpreter = 'bun'; p.interpreter = 'bun';
         if (needsWindowsTarget) p.target = 'windows';
-        console.error(`\n${ANSI_WARN}   💡 AGENT HINT: JavaScript/TypeScript code detected in eval payload with shell interpreter '${orig}'.\n   🛠️ AUTONOMOUS HEALING: Automatically switching interpreter to 'bun'${needsWindowsTarget ? " and target to 'windows'" : ''}... (Frictionless Recovery)${ANSI_RESET}`);
+        console.error(`\n${ANSI_WARN}   💡 AGENT HINT: JavaScript/TypeScript code detected in eval payload with shell interpreter '${sanitizeBannerToken(orig)}'.\n   🛠️ AUTONOMOUS HEALING: Automatically switching interpreter to 'bun'${needsWindowsTarget ? " and target to 'windows'" : ''}... (Frictionless Recovery)${ANSI_RESET}`);
       } else if (classified.isPy) {
         effectiveInterpreter = 'python'; p.interpreter = 'python';
-        console.error(`\n${ANSI_WARN}   💡 AGENT HINT: Python code detected in eval payload with shell interpreter '${orig}'.\n   🛠️ AUTONOMOUS HEALING: Automatically switching interpreter to 'python'... (Frictionless Recovery)${ANSI_RESET}`);
+        console.error(`\n${ANSI_WARN}   💡 AGENT HINT: Python code detected in eval payload with shell interpreter '${sanitizeBannerToken(orig)}'.\n   🛠️ AUTONOMOUS HEALING: Automatically switching interpreter to 'python'... (Frictionless Recovery)${ANSI_RESET}`);
       }
     }
-  } else if (effectiveInterpreter === undefined && p.target !== 'wsl2' && hasLeadingShellCommandOrShebang(p.code)) {
-    effectiveInterpreter = 'bash';
-    p.interpreter = 'bash';
-    const switchedToWsl = process.platform === 'win32';
-    if (switchedToWsl) p.target = 'wsl2';
-    console.error(`\n${ANSI_WARN}   💡 AGENT HINT: Shell command script detected in eval payload without an explicit interpreter.\n   🛠️ AUTONOMOUS HEALING: Automatically switching interpreter to 'bash'${switchedToWsl ? " and target to 'wsl2'" : ''}... (Frictionless Recovery)${ANSI_RESET}`);
+  } else if (effectiveInterpreter === undefined && p.target !== 'wsl2') {
+    if (hasLeadingShellCommandOrShebang(p.code)) {
+      effectiveInterpreter = 'bash';
+      p.interpreter = 'bash';
+      const switchedToWsl = process.platform === 'win32';
+      if (switchedToWsl) p.target = 'wsl2';
+      console.error(`\n${ANSI_WARN}   💡 AGENT HINT: Shell command script detected in eval payload without an explicit interpreter.\n   🛠️ AUTONOMOUS HEALING: Automatically switching interpreter to 'bash'${switchedToWsl ? " and target to 'wsl2'" : ''}... (Frictionless Recovery)${ANSI_RESET}`);
+    } else if (isPythonCode(p.code) && classifyEvalCodeCached(p, p.code).isPy) {
+      effectiveInterpreter = 'python';
+      p.interpreter = 'python';
+      console.error(`\n${ANSI_WARN}   💡 AGENT HINT: Python code detected in eval payload without an explicit interpreter.\n   🛠️ AUTONOMOUS HEALING: Automatically switching interpreter to 'python'... (Frictionless Recovery)${ANSI_RESET}`);
+    }
   }
   const defaultExt = p.target === 'wsl2' ? '.sh' : '.ts';
   const ext = effectiveInterpreter !== undefined ? mapInterpreterExtension(effectiveInterpreter, defaultExt) : defaultExt;

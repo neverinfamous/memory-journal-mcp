@@ -1,12 +1,12 @@
 // @ts-nocheck
 import { lookupCachedPackageScript } from '../command-env-utils.js';
-import { convertToWindowsPath, getUnderlyingPackageScript } from '../command-utils.js';
+import { WSL_MNT_DRIVE_RE, convertToWindowsPath, getUnderlyingPackageScript } from '../command-utils.js';
 import { emitInterceptBanner } from '../utils.js';
 import { windowsQualityTimeout, wslQualityTimeout } from './system-timeout-flags.js';
 import { stripInlineCodeArgs } from './utils.js';
 import type { ExecutionContext } from './types.js';
 
-const DET_WORKFLOW_RE = /(?:commit\.(?:ts|js)|get-git-history-json\.ts|backup-conversations\.ts)/i;
+const DET_WORKFLOW_RE = /(?:commit\.(?:ts|js)|get-git-history-json\.(?:ts|js)|backup-conversations\.ts)/i;
 const BACKUP_CONV_RE = /backup-conversations\.ts/i;
 const PLAYWRIGHT_E2E_RE = /(?:playwright|cypress|\be2e\b|test:e2e|test-e2e)/i;
 const PLAYWRIGHT_SCRIPT_RE = /(?:playwright|cypress|\be2e\b)/i;
@@ -16,9 +16,8 @@ const COVERAGE_SCRIPT_RE = /(?:coverage|--coverage)/i;
 const BUILD_TARGET_RE = /^(?:build(?::.*|-.*)?|compile)$/i;
 const BUILD_ARG_RE = /^(?:build(?::.*|-.*)?|compile|tsup|esbuild)$/i;
 const BUILD_SCRIPT_RE = /\b(?:tsup|esbuild|tsc\s+-b|vite\s+build|next\s+build)\b/i;
-const QUALITY_ARG_RE = /(?:vitest|jest|playwright|cypress|test|lint|typecheck|tsc|build)/i;
+const QUALITY_ARG_RE = /(?:^|[\s/\\=:,._@-])(?:vitest|jest|playwright|cypress|tests?|lint|typecheck|tsc|build)(?:$|[\s/\\=:,._@-])/i;
 const QUALITY_SCRIPT_RE = /(?:vitest|jest|playwright|cypress|eslint|tsc|typecheck|test)/i;
-const MNT_DRIVE_RE = /^\/mnt\/[a-zA-Z](?:\/|$)/;
 const SCRIPT_FILE_EXT_RE = /\.(?:[cm]?[jt]sx?|py|sh|ps1)$/i;
 const DLX_PM_SPEC_RE = /^(?:pnpm|npm|yarn|bun)(?:@[^\s]+)?$/i;
 const NON_SCRIPT_PM_SUBCMDS: ReadonlySet<string> = new Set([
@@ -127,11 +126,12 @@ export function applyPackageManagerTimeouts(
     emitInterceptBanner(`\n   💡 AGENT INTERCEPT: Disabling stall interceptors and extending timeout for package installation/resolution command to prevent false positive aborts.`);
     return;
   }
+  // [INVARIANT]: Pre-bypassed commands with timeoutMs >= 600000 return early except backup-conversations.ts (needs 1500000ms Win32 floor).
   if (
     ctx.payload.bypassInterceptors === true
     && ctx.payload.timeoutMs !== undefined
     && ctx.payload.timeoutMs >= 600000
-    && !args.some(a => a.toLowerCase().includes('backup-conversations.ts'))
+    && !args.some(a => BACKUP_CONV_RE.test(a))
   ) {
     return;
   }
@@ -163,7 +163,7 @@ export function applyPackageManagerTimeouts(
       underlyingScript = lookupCachedPackageScript(hostEffectiveDir, targetScript);
     } else {
       const resolvedBase = ctx.payload.cwd ?? ctx.cwd ?? process.cwd();
-      const hostBaseDir = process.platform === 'win32' && MNT_DRIVE_RE.test(resolvedBase)
+      const hostBaseDir = process.platform === 'win32' && WSL_MNT_DRIVE_RE.test(resolvedBase)
         ? convertToWindowsPath(resolvedBase)
         : resolvedBase;
       underlyingScript = getUnderlyingPackageScript(cmdBasename, args, hostBaseDir);
@@ -184,7 +184,7 @@ export function applyPackageManagerTimeouts(
   const effectiveDir = hostEffectiveDir ?? ctx.payload.cwd ?? ctx.cwd;
   const targetTimeout = ctx.payload.target === 'wsl2'
     ? wslQualityTimeout(cmdBasename, nonInlineArgs, combinedScript, isCoverage, isBuildCommand, effectiveDir)
-    : windowsQualityTimeout(cmdBasename, args, nonInlineArgs, combinedScript, isCoverage, isBuildCommand, effectiveDir);
+    : windowsQualityTimeout(cmdBasename, nonInlineArgs, combinedScript, isCoverage, isBuildCommand, effectiveDir);
   if (shouldBumpTimeout(ctx.payload.timeoutMs, targetTimeout)) ctx.payload.timeoutMs = targetTimeout;
   emitInterceptBanner(`\n   💡 AGENT INTERCEPT: Disabling stall interceptors and extending timeout for quality command to prevent false positive aborts.`);
 }

@@ -13,10 +13,16 @@ import {
   findDoubleQuotedEndWithSubst,
   findDoubleQuotedParamSubstEnd,
   findDoubleQuotedParenSubstEnd,
+  isPwshDoubleQuote,
+  isPwshSingleQuote,
+  scanPwshHereString,
   unescapeDoubleQuotedInner,
 } from './shell-subst.js';
+import { PWSH_SIMPLE_ESCAPES, findAnsiCSingleQuoteClose } from './shell-escape-decode.js';
+import { consumeHeredocBodySpan, isPosixArithmeticOpen, type PosixArithParenCache } from './shell-heredoc-spans.js';
 import { stripShellCommentsAndContinuations } from './shell-heredoc.js';
 import { scanPwshSingleQuotedPiece as scanPwshSinglePiece } from './shell-quote-strip.js';
+import { POSIX_BRACE_CLOSE_NEXT_RE, isPwshScriptBlockOpen, matchControlOperatorAt, matchGroupBraceAt, matchRedirOperatorAt } from './shell-lexer-operators.js';
 
 export type { ShellDialect, ShellSpan };
 export type ShellWordQuoteKind = 'unquoted' | 'single' | 'double' | 'ansi-c' | 'mixed';
@@ -89,15 +95,10 @@ interface LexState {
   readonly nestedSources: ShellNestedSource[];
   readonly pendingHeredocs: PendingHeredoc[];
   groupBraceDepth: number;
+  // [INVARIANT]: Per-frame inner `(...)` nesting stack (lazily allocated on POSIX `((`) so inner `))` never prematurely closes `((`.
+  arithInnerParens: number[] | null;
   expectHeredocMode: 'exact' | 'strip-tabs' | null;
 }
-
-const POSIX_BRACE_OPEN_PREV_RE = /[\s;(|&\n]/;
-const POSIX_BRACE_CLOSE_PREV_RE = /[\s;&)\n]/;
-const POSIX_BRACE_CLOSE_NEXT_RE = /[\s;|&)\n]/;
-const POSIX_UNSPACED_BRACE_REDIR_RE = /[^{}\s,;(|)&]*[<>]/y;
-const PWSH_BLOCK_OPEN_PREV_RE = /[\s;&|(){}%?,:]/;
-const PWSH_WORD_STOP_RE = /[\s;&|(){}]/;
 
 const QFLAG_SINGLE = 1;
 const QFLAG_DOUBLE = 2;
@@ -112,113 +113,14 @@ function resolveWordQuoteKind(flags: number): ShellWordQuoteKind {
   return 'mixed';
 }
 
-function isPwshScriptBlockOpen(src: string, idx: number): boolean {
-  if (idx === 0) return true;
-  const prev = src.charAt(idx - 1);
-  if (PWSH_BLOCK_OPEN_PREV_RE.test(prev)) return true;
-  if (prev !== '=') return false;
-  let k = idx - 2;
-  while (k >= 0 && !PWSH_WORD_STOP_RE.test(src.charAt(k))) k--;
-  return src[k + 1] !== '-';
-}
-
-function matchGroupBraceAt(src: string, pos: number, state: LexState): ShellGroupBrace | null {
-  const ch = src.charAt(pos);
-  if (ch === '(' || ch === ')') return ch;
-  if (state.dialect === 'cmd') return null;
-  if (state.dialect === 'pwsh') {
-    if (ch === '{' && src[pos + 1] !== '}' && isPwshScriptBlockOpen(src, pos)) { state.groupBraceDepth++; return '{'; }
-    if (ch === '}' && state.groupBraceDepth > 0) { state.groupBraceDepth--; return '}'; }
-    return null;
-  }
-  if (ch === '{') {
-    const next = src[pos + 1];
-    if (next === undefined || next === '}') return null;
-    const atBoundary = pos === 0 || POSIX_BRACE_OPEN_PREV_RE.test(src.charAt(pos - 1));
-    let isBraceRedir = false;
-    if (atBoundary) {
-      if (/\s/.test(next)) isBraceRedir = true;
-      else { POSIX_UNSPACED_BRACE_REDIR_RE.lastIndex = pos + 1; isBraceRedir = POSIX_UNSPACED_BRACE_REDIR_RE.test(src); }
-    }
-    if (isBraceRedir) {
-      state.groupBraceDepth++;
-      return '{';
-    }
-    return null;
-  }
-  if (ch === '}') {
-    const next = src[pos + 1];
-    if (next !== undefined && !POSIX_BRACE_CLOSE_NEXT_RE.test(next)) return null;
-    if ((pos > 0 && POSIX_BRACE_CLOSE_PREV_RE.test(src.charAt(pos - 1))) || state.groupBraceDepth > 0) {
-      if (state.groupBraceDepth > 0) state.groupBraceDepth--;
-      return '}';
-    }
-  }
-  return null;
-}
-
-function matchRedirOperatorAt(src: string, pos: number, dialect: ShellDialect): { fd: string; op: ShellRedirOp; end: number } | null {
-  let cur = pos;
-  while (cur < src.length && src.charCodeAt(cur) >= 48 && src.charCodeAt(cur) <= 57) cur++;
-  const fd = src.slice(pos, cur);
-  const c0 = src[cur];
-  const c1 = src[cur + 1];
-  const c2 = src[cur + 2];
-  if (fd.length === 0 && dialect === 'posix' && c0 === '&' && c1 === '>') {
-    return c2 === '>' ? { fd, op: '&>>', end: cur + 3 } : { fd, op: '&>', end: cur + 2 };
-  }
-  if ((c0 !== '<' && c0 !== '>') || (dialect === 'posix' && fd.length === 0 && c1 === '(')) return null;
-  if (c0 === '<') {
-    if (dialect !== 'cmd' && c1 === '<' && c2 === '<') return { fd, op: '<<<', end: cur + 3 };
-    if (dialect === 'posix' && c1 === '<' && c2 === '-') return { fd, op: '<<-', end: cur + 3 };
-    if (dialect !== 'cmd' && c1 === '<') return { fd, op: '<<', end: cur + 2 };
-    if (c1 === '>') return { fd, op: '<>', end: cur + 2 };
-    if (c1 === '&') return { fd, op: '<&', end: cur + 2 };
-    return { fd, op: '<', end: cur + 1 };
-  }
-  if (c1 === '>') return { fd, op: '>>', end: cur + 2 };
-  if (c1 === '&') return { fd, op: '>&', end: cur + 2 };
-  if (dialect === 'posix' && c1 === '|') return { fd, op: '>|', end: cur + 2 };
-  return { fd, op: '>', end: cur + 1 };
-}
-
-function matchControlOperatorAt(src: string, pos: number, dialect: ShellDialect): { op: ShellOperatorKind; end: number } | null {
-  const ch = src.charAt(pos);
-  const next = src[pos + 1];
-  if (ch === '|') {
-    if (next === '|') return { op: '||', end: pos + 2 };
-    if (dialect !== 'cmd' && next === '&') return { op: '|&', end: pos + 2 };
-    return { op: '|', end: pos + 1 };
-  }
-  if (ch === '&') return next === '&' ? { op: '&&', end: pos + 2 } : { op: '&', end: pos + 1 };
-  if (ch === ';' && dialect !== 'cmd') {
-    if (dialect === 'posix' && next === ';') return src[pos + 2] === '&' ? { op: ';;&', end: pos + 3 } : { op: ';;', end: pos + 2 };
-    if (dialect === 'posix' && next === '&') return { op: ';&', end: pos + 2 };
-    return { op: ';', end: pos + 1 };
-  }
-  return null;
-}
+const BACKTICK_UNESCAPE_RE = /\\([\\`"$])/g;
 
 function consumePendingHeredocs(src: string, startPos: number, state: LexState): number {
   let pos = startPos;
   for (const hd of state.pendingHeredocs) {
     const bodyStart = pos;
-    let bodyEnd = src.length;
-    let afterDelimPos = src.length;
-    while (pos < src.length) {
-      const lineStart = pos;
-      const nlIdx = src.indexOf('\n', pos);
-      const lineRawEnd = nlIdx === -1 ? src.length : nlIdx;
-      const lineEnd = lineRawEnd > pos && src[lineRawEnd - 1] === '\r' ? lineRawEnd - 1 : lineRawEnd;
-      const rawLine = src.slice(pos, lineEnd);
-      const candidate = hd.stripTabs ? rawLine.replace(/^\t+/, '') : rawLine;
-      pos = nlIdx === -1 ? src.length : nlIdx + 1;
-      if (candidate === hd.delim) {
-        bodyEnd = lineStart;
-        afterDelimPos = pos;
-        break;
-      }
-    }
+    const { bodyEnd, afterDelimPos } = consumeHeredocBodySpan(src, bodyStart, hd.delim, hd.stripTabs);
+    pos = afterDelimPos;
     state.nonCodeSpans.push({ start: bodyStart, end: afterDelimPos });
     const heredocText = src.slice(bodyStart, bodyEnd);
     if (heredocText.trim().length > 0) {
@@ -285,7 +187,7 @@ function stepSubstPiece(src: string, i: number, state: LexState): { nextIdx: num
     const end = rawEnd === -1 ? src.length : rawEnd;
     const closeEnd = end < src.length ? end + 1 : src.length;
     if (!isPwsh) {
-      for (const sub of extractDoubleQuotedCommandSubstitutions(src.slice(i + 2, end), false)) {
+      for (const sub of extractDoubleQuotedCommandSubstitutions(src.slice(i + 2, end), false, true)) {
         state.nestedSources.push({ code: sub, dialect: 'posix', kind: 'command-subst' });
       }
     }
@@ -295,7 +197,8 @@ function stepSubstPiece(src: string, i: number, state: LexState): { nextIdx: num
     const end = findDoubleQuotedBacktickEnd(src, i + 1);
     const closeEnd = end < src.length ? end + 1 : src.length;
     state.nonCodeSpans.push({ start: i, end: closeEnd });
-    const sub = src.slice(i + 1, end).replace(/\\([\\`"$])/g, '$1').trim();
+    const rawSub = src.slice(i + 1, end);
+    const sub = (rawSub.includes('\\') ? rawSub.replace(BACKTICK_UNESCAPE_RE, '$1') : rawSub).trim();
     if (sub.length > 0) state.nestedSources.push({ code: sub, dialect: 'posix', kind: 'backtick-subst' });
     return { nextIdx: closeEnd, piece: src.slice(i, closeEnd), flag: QFLAG_UNQUOTED };
   }
@@ -307,21 +210,32 @@ function stepQuotedOrSubstPiece(src: string, i: number, state: LexState): { next
   const ch = src.charAt(i);
   const isPwsh = state.dialect === 'pwsh';
   if (ch === (isPwsh ? '`' : '\\') && i + 1 < src.length) {
-    return { nextIdx: i + 2, piece: src.charAt(i + 1), flag: QFLAG_UNQUOTED };
+    const nextCh = src.charAt(i + 1);
+    const piece = isPwsh ? (PWSH_SIMPLE_ESCAPES.get(nextCh) ?? nextCh) : nextCh;
+    return { nextIdx: i + 2, piece, flag: QFLAG_UNQUOTED };
   }
   if (!isPwsh && ch === '$' && src[i + 1] === "'") {
-    let end = i + 2;
-    while (end < src.length) {
-      if (src[end] === '\\') { end += 2; continue; }
-      if (src[end] === "'") break;
-      end++;
-    }
+    const end = findAnsiCSingleQuoteClose(src, i + 2);
     const closeEnd = end < src.length ? end + 1 : src.length;
     state.nonCodeSpans.push({ start: i + 1, end: closeEnd });
     state.quoteSpans.push({ start: i + 1, end: closeEnd });
     return { nextIdx: closeEnd, piece: decodeAnsiCString(src.slice(i + 2, end)), flag: QFLAG_ANSI_C };
   }
-  if (ch === "'") {
+  if (isPwsh && ch === '@') {
+    const hs = scanPwshHereString(src, i);
+    if (hs !== null) {
+      state.nonCodeSpans.push({ start: i, end: hs.endIdx });
+      state.quoteSpans.push({ start: i, end: hs.endIdx });
+      const rawInner = src.slice(hs.innerStart, hs.innerEnd);
+      if (hs.isDouble) {
+        for (const sub of extractDoubleQuotedCommandSubstitutions(rawInner, true)) {
+          state.nestedSources.push({ code: sub, dialect: state.dialect, kind: 'command-subst' });
+        }
+      }
+      return { nextIdx: hs.endIdx, piece: hs.isDouble ? decodePwshDoubleQuotedInner(rawInner) : rawInner, flag: hs.isDouble ? QFLAG_DOUBLE : QFLAG_SINGLE };
+    }
+  }
+  if (isPwsh ? isPwshSingleQuote(ch) : ch === "'") {
     let closeEnd: number;
     let piece: string;
     if (!isPwsh) {
@@ -335,10 +249,13 @@ function stepQuotedOrSubstPiece(src: string, i: number, state: LexState): { next
     state.quoteSpans.push({ start: i, end: closeEnd });
     return { nextIdx: closeEnd, piece, flag: QFLAG_SINGLE };
   }
-  if (ch === '"' || (!isPwsh && ch === '$' && src[i + 1] === '"')) {
+  if ((isPwsh ? isPwshDoubleQuote(ch) : ch === '"') || (!isPwsh && ch === '$' && src[i + 1] === '"')) {
     const openIdx = ch === '$' ? i + 1 : i;
     const closeEnd = findDoubleQuotedEndWithSubst(src, openIdx, isPwsh);
-    const hasClose = closeEnd > openIdx + 1 && src[closeEnd - 1] === '"';
+    let escCount = 0;
+    const escChar = isPwsh ? '`' : '\\';
+    for (let k = closeEnd - 2; k > openIdx && src[k] === escChar; k--) escCount++;
+    const hasClose = closeEnd > openIdx + 1 && (isPwsh ? isPwshDoubleQuote(src[closeEnd - 1]) : src[closeEnd - 1] === '"') && escCount % 2 === 0;
     const rawInner = src.slice(openIdx + 1, hasClose ? closeEnd - 1 : closeEnd);
     state.nonCodeSpans.push({ start: openIdx, end: closeEnd });
     state.quoteSpans.push({ start: openIdx, end: closeEnd });
@@ -353,12 +270,12 @@ function stepQuotedOrSubstPiece(src: string, i: number, state: LexState): { next
 
 function isWordSpecialChar(ch: string, isCmd: boolean): boolean {
   if (isCmd) return ch === '"' || ch === '^';
-  return ch === "'" || ch === '"' || ch === '$' || ch === '\\' || ch === '`' || ch === '<' || ch === '>';
+  return ch === "'" || ch === '"' || ch === '$' || ch === '\\' || ch === '`' || ch === '<' || ch === '>' || ch === '@' || isPwshSingleQuote(ch) || isPwshDoubleQuote(ch);
 }
 
-// [INTENT]: ASCII bytes strictly outside whitespace, operators, quotes, escapes, braces, and cmd carets.
+// [INTENT]: ASCII bytes strictly outside whitespace, operators, quotes, escapes, braces, comments, cmd carets, and PowerShell here-string sigils.
 const PLAIN_WORD_CHAR = new Uint8Array(128).fill(1);
-for (const ch of ' \t\n\r|&();<>{}"\'$\\`^#') PLAIN_WORD_CHAR[ch.charCodeAt(0)] = 0;
+for (const ch of ' \t\n\r|&();<>{}"\'$\\`^#@') PLAIN_WORD_CHAR[ch.charCodeAt(0)] = 0;
 
 function consumeWordToken(src: string, start: number, state: LexState): { token: ShellWordToken; nextPos: number } {
   let i = start;
@@ -370,7 +287,7 @@ function consumeWordToken(src: string, start: number, state: LexState): { token:
   const isCmd = state.dialect === 'cmd';
   while (i < src.length) {
     const code = src.charCodeAt(i);
-    if (code < 128 && PLAIN_WORD_CHAR[code] === 1 && (i === start || !(code >= 48 && code <= 57))) { i++; continue; }
+    if (code < 128 && PLAIN_WORD_CHAR[code] === 1) { i++; continue; }
     if (i > start && shouldBreakWordAt(src, i, state, localBraceDepth)) break;
     const ch = src.charAt(i);
     if (isWordSpecialChar(ch, isCmd)) {
@@ -412,11 +329,12 @@ export function lexShell(source: string, dialect: ShellDialect = 'posix', option
   const skipCommentAndContStrip = options?.commentsStripped === true && options?.lineContinuationsStripped === true;
   const { clean, commentSpans } = skipCommentAndContStrip
     ? { clean: source, commentSpans: [] as readonly ShellSpan[] }
-    : stripShellCommentsAndContinuations(source, dialect, options?.lineContinuationsStripped === true);
+    : stripShellCommentsAndContinuations(source, dialect, options?.lineContinuationsStripped === true, options?.commentsStripped === true);
   const state: LexState = {
     dialect, tokens: [], nonCodeSpans: commentSpans.length > 0 ? [...commentSpans] : [],
-    quoteSpans: [], nestedSources: [], pendingHeredocs: [], groupBraceDepth: 0, expectHeredocMode: null,
+    quoteSpans: [], nestedSources: [], pendingHeredocs: [], groupBraceDepth: 0, arithInnerParens: null, expectHeredocMode: null,
   };
+  const arithParenCache: PosixArithParenCache = {};
   let pos = 0;
   while (pos < clean.length) {
     const ch = clean.charAt(pos);
@@ -429,10 +347,11 @@ export function lexShell(source: string, dialect: ShellDialect = 'posix', option
       continue;
     }
     const c = clean.charCodeAt(pos);
+    // [INVARIANT]: Match redirections before control operators so POSIX `&>`/`&>>` redirections are not consumed as background `&`.
     const redir = (c === 60 || c === 62 || c === 38 || (c >= 48 && c <= 57)) ? matchRedirOperatorAt(clean, pos, dialect) : null;
     if (redir !== null) {
       state.tokens.push({ kind: 'redir', fd: redir.fd, op: redir.op, rawOp: clean.slice(pos, redir.end), span: { start: pos, end: redir.end } });
-      state.expectHeredocMode = dialect === 'posix' && (redir.op === '<<' || redir.op === '<<-') ? (redir.op === '<<-' ? 'strip-tabs' : 'exact') : null;
+      state.expectHeredocMode = dialect === 'posix' && (state.arithInnerParens === null || state.arithInnerParens.length === 0) && (redir.op === '<<' || redir.op === '<<-') ? (redir.op === '<<-' ? 'strip-tabs' : 'exact') : null;
       pos = redir.end;
       continue;
     }
@@ -446,6 +365,25 @@ export function lexShell(source: string, dialect: ShellDialect = 'posix', option
       state.expectHeredocMode = null;
       pos = ctrlOp.end;
       continue;
+    }
+    if (dialect === 'posix' && c === 40 && clean.charCodeAt(pos + 1) === 40 && isPosixArithmeticOpen(clean, pos, arithParenCache)) {
+      state.tokens.push({ kind: 'group', brace: '(', span: { start: pos, end: pos + 1 } }, { kind: 'group', brace: '(', span: { start: pos + 1, end: pos + 2 } });
+      (state.arithInnerParens ??= []).push(0);
+      state.expectHeredocMode = null;
+      pos += 2;
+      continue;
+    }
+    if (dialect === 'posix' && state.arithInnerParens !== null && state.arithInnerParens.length > 0 && c === 41 && clean.charCodeAt(pos + 1) === 41 && state.arithInnerParens[state.arithInnerParens.length - 1] === 0) {
+      state.tokens.push({ kind: 'group', brace: ')', span: { start: pos, end: pos + 1 } }, { kind: 'group', brace: ')', span: { start: pos + 1, end: pos + 2 } });
+      state.arithInnerParens.pop();
+      state.expectHeredocMode = null;
+      pos += 2;
+      continue;
+    }
+    if (dialect === 'posix' && state.arithInnerParens !== null && state.arithInnerParens.length > 0 && (c === 40 || c === 41)) {
+      const top = state.arithInnerParens.length - 1;
+      if (c === 40) state.arithInnerParens[top] = (state.arithInnerParens[top] ?? 0) + 1;
+      else if ((state.arithInnerParens[top] ?? 0) > 0) state.arithInnerParens[top] = (state.arithInnerParens[top] ?? 0) - 1;
     }
     const brace = (c === 40 || c === 41 || c === 123 || c === 125) ? matchGroupBraceAt(clean, pos, state) : null;
     if (brace !== null) {

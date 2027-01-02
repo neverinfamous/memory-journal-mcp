@@ -1,10 +1,11 @@
 // @ts-nocheck
 import { AUTONOMOUS_HEALING_MSG } from '../utils.js';
 import type { ExecutionContext } from './types.js';
+import { exitBlockedInterceptor } from './utils.js';
 import { rewriteGitCommit } from './git-commit-rewrite.js';
 import { applyEditorGitHeals, hasFlagBeforeDoubleDash, isInteractiveRebaseFlag } from './git-editor-guards.js';
 import { rewriteGitInspection } from './git-history-rewrite.js';
-import { assertValidGitConfigVal, extractCloneInlineConfig } from './git-interceptor.js';
+import { assertValidGitConfigVal, extractCloneInlineConfig } from './git-config-guards.js';
 import { ANSI_RESET, ANSI_WARN, logWarn, sanitizeBannerToken } from '../ansi.js';
 
 export { applyEditorGitHeals };
@@ -71,7 +72,6 @@ const SQUASH_FLAG_LIST: readonly string[] = ['--squash'];
 const SHORT_FLAG_RE_BY_CHARS: Readonly<Record<string, RegExp>> = {
   e: /^-[a-zA-Z]*e[a-zA-Z]*$/,
   i: /^-[a-zA-Z]*i[a-zA-Z]*$/,
-  a: /^-[a-zA-Z]*a[a-zA-Z]*$/,
   p: /^-[a-zA-Z]*p[a-zA-Z]*$/,
 };
 
@@ -105,6 +105,7 @@ function isGitGuardValueFlag(arg: string, booleanM: boolean, expectedCmd?: strin
     GIT_GUARD_VALUE_FLAGS.has(arg) ||
     (arg === '-t' && (expectedCmd === 'commit' || expectedCmd === 'tag')) ||
     (expectedCmd === 'grep' && (arg === '-e' || arg === '-f')) ||
+    ((expectedCmd === 'log' || expectedCmd === 'shortlog' || expectedCmd === 'diff' || expectedCmd === 'show') && (arg === '-S' || arg === '-G' || arg === '--grep')) ||
     (expectedCmd === 'clean' && arg === '-e') ||
     (expectedCmd === 'config' && arg === '-f') ||
     (expectedCmd === 'commit' && (
@@ -140,12 +141,27 @@ export const GIT_BOOLEAN_M_CMDS: ReadonlySet<string> = new Set([
   'checkout', 'restore', 'rebase', 'reset', 'add', 'stage', 'fetch', 'branch', 'log', 'remote', 'show', 'diff',
 ]);
 const INLINE_VAL_RE_BY_CMD = new Map<string, RegExp>([
-  ['merge', /[mFs]/],
+  ['rebase', /[sXC]/],
+  ['merge', /[mFsX]/],
+  ['pull', /[sXo]/],
+  ['checkout', /[bB]/],
+  ['restore', /s/],
+  ['cherry-pick', /[mFX]/],
+  ['revert', /[mFX]/],
+  ['grep', /[ef]/],
+  ['log', /[SGnOU]/],
+  ['shortlog', /[SGnOU]/],
+  ['diff', /[SGOU]/],
+  ['show', /[SGOU]/],
+  ['clean', /e/],
+  ['config', /f/],
   ['tag', /[mFu]/],
   ['commit', /[mFCctU]/],
 ]);
 const INLINE_OPT_VAL_RE_BY_CMD = new Map<string, RegExp>([
+  ['rebase', /S/],
   ['merge', /S/],
+  ['pull', /[Sj]/],
   ['commit', /[Su]/],
 ]);
 
@@ -255,8 +271,11 @@ function scanShortClusterGitFlags(
   checkInteractive: boolean,
   checkPatch: boolean,
 ): { hasEdit: boolean; hasInteractive: boolean; hasPatch: boolean; consumesNext: boolean } | null {
-  const reqValIdx = booleanM ? a.indexOf('F') : a.search(INLINE_VAL_RE_BY_CMD.get(cmd) ?? (cmd === 'clone' ? CLONE_INLINE_VAL_RE : INLINE_DEFAULT_MF_RE));
-  const optValRe = booleanM ? undefined : INLINE_OPT_VAL_RE_BY_CMD.get(cmd);
+  const inlineValRe = INLINE_VAL_RE_BY_CMD.get(cmd);
+  const reqValIdx = inlineValRe !== undefined
+    ? a.search(inlineValRe)
+    : (booleanM ? a.indexOf('F') : a.search(cmd === 'clone' ? CLONE_INLINE_VAL_RE : INLINE_DEFAULT_MF_RE));
+  const optValRe = INLINE_OPT_VAL_RE_BY_CMD.get(cmd);
   const optValIdx = optValRe !== undefined ? a.search(optValRe) : -1;
   const optWins = optValIdx !== -1 && (reqValIdx === -1 || optValIdx < reqValIdx);
   const cutIdx = optWins ? optValIdx : reqValIdx;
@@ -297,10 +316,11 @@ export function scanGitSubcmdFlags(cmd: string | undefined, args: readonly strin
       }
     }
     if (isGitGuardValueFlag(a, booleanM, cmd)) { i++; continue; }
-    if (TRANSPORT_EXTRA_VALUE_FLAGS.has(a) && !(cmd === 'commit' && a === '-o') && !(cmd === 'ls-remote' && a === '-b')) { i++; continue; }
+    if (TRANSPORT_EXTRA_VALUE_FLAGS.has(a) && !(cmd === 'commit' && a === '-o') && !(cmd === 'ls-remote' && a === '-b') && !(cmd === 'pull' && (a === '-j' || a === '--jobs'))) { i++; continue; }
     if (scan.dangerousArg === undefined && isDangerousTransportOrExecArg(a, cmd)) scan.dangerousArg = a;
     if (a.startsWith('--')) {
       if (checkEdit && matchesLongFlagOrPrefix(a, EDIT_LONG_FLAG_LIST)) scan.hasEdit = true;
+      if (checkEdit && cmd === 'rebase' && a.startsWith('--ed') && '--edit-todo'.startsWith(a)) scan.hasEdit = true;
       if (checkInteractive && matchesLongFlagOrPrefix(a, INTERACTIVE_FLAG_LIST)) scan.hasInteractive = true;
       if (checkPatch && matchesLongFlagOrPrefix(a, PATCH_FLAG_LIST)) scan.hasPatch = true;
       continue;
@@ -317,29 +337,30 @@ export function scanGitSubcmdFlags(cmd: string | undefined, args: readonly strin
   return scan;
 }
 
+// [SIDE-EFFECT]: Memoizes `scope._scannedFlags`, hard-blocks unsafe/interactive commands, and delegates commit/inspection rewrites.
 export function applyEarlyGitGuards(scope: GitScope): boolean {
   const { cmd, subcmdIdx, args, ctx, targetCwd, rawCwd, explicitCwd } = scope;
   const scanned = scanGitSubcmdFlags(cmd, args, subcmdIdx);
   scope._scannedFlags = scanned;
   if (scanned.dangerousArg !== undefined && cmd !== undefined) {
-    console.error(`\n${ANSI_WARN}   🛠️ AUTONOMOUS HEALING: Blocked unsafe inline git '${cmd}' command-execution option '${sanitizeBannerToken(scanned.dangerousArg)}'.${ANSI_RESET}`);
-    process.exit(1);
+    console.error(`\n${ANSI_WARN}   🛠️ AUTONOMOUS HEALING: Blocked unsafe inline git '${sanitizeBannerToken(cmd)}' command-execution option '${sanitizeBannerToken(scanned.dangerousArg)}'.${ANSI_RESET}`);
+    exitBlockedInterceptor(1);
   }
   if (cmd === 'difftool' || cmd === 'mergetool') {
     console.error(`\n${ANSI_WARN}   💡 AGENT HINT: 'git ${cmd}' launches interactive UI tools and will hang.${ANSI_RESET}\n${AUTONOMOUS_HEALING_MSG}`);
     logWarn(`   Because 'agent-exec.ts' is non-interactive, this will hang indefinitely.`);
     logWarn(`   Please use standard 'git diff' or 'git merge' instead.`);
-    process.exit(1);
+    exitBlockedInterceptor(1);
   }
   if (scanned.hasEdit) {
     console.error(`\n${ANSI_WARN}   💡 AGENT HINT: 'git ${cmd} -e / --edit' requires an interactive editor and will hang indefinitely.${ANSI_RESET}\n${AUTONOMOUS_HEALING_MSG}`);
     logWarn(`   Because 'agent-exec.ts' is non-interactive, this is blocked.`);
-    process.exit(1);
+    exitBlockedInterceptor(1);
   }
   if (cmd === 'bisect') {
     console.error(`\n${ANSI_WARN}   💡 AGENT HINT: 'git bisect' requires interactive input at each step and will hang indefinitely.${ANSI_RESET}\n${AUTONOMOUS_HEALING_MSG}`);
     logWarn(`   Because 'agent-exec.ts' is non-interactive, this is blocked.`);
-    process.exit(1);
+    exitBlockedInterceptor(1);
   }
   if (cmd === 'commit') {
     rewriteGitCommit(ctx, args, targetCwd, rawCwd, explicitCwd);
@@ -352,6 +373,10 @@ export function applyEarlyGitGuards(scope: GitScope): boolean {
   return false;
 }
 
+// [INVARIANT]: `git stash show -p|--name-only|...` keeps the requested output format; only a bare `stash show` defaults to `--stat`.
+const STASH_SHOW_FORWARD_FLAGS: ReadonlySet<string> = new Set(['-p', '--patch', '--stat', '--name-only', '--name-status', '--numstat', '--shortstat']);
+
+// [SIDE-EFFECT]: Rewrites `git stash show` to `git diff <ref>` (forwarding `-p`/`--name-only`/... or defaulting to `--stat`) and blocks interactive subcommands via `exitBlockedInterceptor(1)`.
 export function applyInteractiveGitBlocks(scope: GitScope): boolean {
   const { cmd, subcmdIdx, args, ctx } = scope;
   if (cmd === 'stash') {
@@ -359,26 +384,28 @@ export function applyInteractiveGitBlocks(scope: GitScope): boolean {
     if (stash.action === 'show') {
       const globalPrefix = stash.stashSubIdx > 0 ? args.slice(0, stash.stashSubIdx) : [];
       const prefix = globalPrefix.includes('--no-pager') ? globalPrefix : [...globalPrefix, '--no-pager'];
-      ctx.args = [...prefix, 'diff', stash.ref, '--stat'];
+      const forwarded = args.slice(stash.stashSubIdx + 1).filter((a) => STASH_SHOW_FORWARD_FLAGS.has(a));
+      const shownFlags = forwarded.length > 0 ? forwarded : ['--stat'];
+      ctx.args = [...prefix, 'diff', stash.ref, ...shownFlags];
       if (ctx.payload.type === 'command') ctx.payload.args = ctx.args;
-      console.error(`\n${ANSI_WARN}   🛠️ AUTONOMOUS HEALING: Transparently rewriting 'git stash show' to non-interactive 'git diff ${sanitizeBannerToken(stash.ref)} --stat'... (Frictionless Recovery)${ANSI_RESET}`);
+      console.error(`\n${ANSI_WARN}   🛠️ AUTONOMOUS HEALING: Transparently rewriting 'git stash show' to non-interactive 'git diff ${sanitizeBannerToken(stash.ref)} ${shownFlags.join(' ')}'... (Frictionless Recovery)${ANSI_RESET}`);
       return true;
     }
   }
   if (cmd === 'tag' && tagNeedsAnnotationMessage(args, subcmdIdx)) {
     console.error(`\n${ANSI_WARN}   💡 AGENT HINT: 'git tag -a / -s / -u' requires an interactive editor without '-m' or '-F'. Blocking execution.${ANSI_RESET}\n${AUTONOMOUS_HEALING_MSG}`);
-    process.exit(1);
+    exitBlockedInterceptor(1);
   }
   const scanned = scope._scannedFlags ?? scanGitSubcmdFlags(cmd, args, subcmdIdx);
   if ((cmd === 'clean' || cmd === 'add' || cmd === 'stage') && scanned.hasInteractive) {
     console.error(`\n${ANSI_WARN}   💡 AGENT HINT: 'git ${cmd} -i' is interactive and will hang indefinitely.${ANSI_RESET}\n${AUTONOMOUS_HEALING_MSG}`);
     logWarn(`   Because 'agent-exec.ts' is non-interactive, this is blocked.`);
-    process.exit(1);
+    exitBlockedInterceptor(1);
   }
   if (cmd !== undefined && PATCH_MODE_CMDS.has(cmd) && scanned.hasPatch) {
     console.error(`\n${ANSI_WARN}   💡 AGENT HINT: 'git ${cmd} -p' (patch selection) is highly interactive and will hang indefinitely.${ANSI_RESET}\n${AUTONOMOUS_HEALING_MSG}`);
     logWarn(`   Because 'agent-exec.ts' is non-interactive, this is blocked. Do not use patch mode for this command.`);
-    process.exit(1);
+    exitBlockedInterceptor(1);
   }
   const flagScanStart = subcmdIdx !== undefined && subcmdIdx !== -1 ? subcmdIdx + 1 : 0;
   if (
@@ -387,7 +414,7 @@ export function applyInteractiveGitBlocks(scope: GitScope): boolean {
   ) {
     console.error(`\n${ANSI_WARN}   💡 AGENT HINT: 'git ${cmd}' with interactive mode requires an interactive editor and will hang indefinitely.${ANSI_RESET}\n${AUTONOMOUS_HEALING_MSG}`);
     logWarn(`   Because 'agent-exec.ts' is non-interactive, this is blocked. Use non-interactive ${cmd} or specific commands.`);
-    process.exit(1);
+    exitBlockedInterceptor(1);
   }
   return false;
 }

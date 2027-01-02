@@ -7,11 +7,12 @@ const NATIVE_GIT_STATUS_EXACT_FLAGS: ReadonlySet<string> = new Set([
   '-z', '--ignored', '-v', '--verbose', '--ahead-behind', '--no-ahead-behind',
   '--renames', '--no-renames', '-u', '--untracked-files',
   '--ignore-submodules', '--find-renames', '--column', '--no-column',
+  '--pathspec-from-file', '--pathspec-file-nul',
 ]);
 
 const NATIVE_GIT_STATUS_PREFIX_FLAGS: ReadonlySet<string> = new Set([
   '--porcelain', '--ignored', '--untracked-files', '--ignore-submodules',
-  '--find-renames', '--column',
+  '--find-renames', '--column', '--pathspec-from-file',
 ]);
 
 function hasNativeOnlyStatusFlag(arg: string): boolean {
@@ -19,9 +20,9 @@ function hasNativeOnlyStatusFlag(arg: string): boolean {
   const eqIdx = arg.indexOf('=');
   if (eqIdx > 2 && NATIVE_GIT_STATUS_PREFIX_FLAGS.has(arg.slice(0, eqIdx))) return true;
   if (!arg.startsWith('--') && arg.length > 1) {
-    if (arg.startsWith('-u')) return true;
+    if (arg.startsWith('-u') || arg.startsWith('-M')) return true;
     const body = arg.slice(1);
-    return body.includes('s') || body.includes('z') || body.includes('b') || body.includes('v') || body.includes('u');
+    return body.includes('s') || body.includes('z') || body.includes('b') || body.includes('v') || body.includes('u') || body.includes('M');
   }
   return false;
 }
@@ -52,6 +53,10 @@ export function parseRewritableGitStatus(args: readonly string[], subcmdIdx: num
   return { rewritable: true, pathspec };
 }
 
+/**
+ * [BOUNDARY]: Rewrites only invocations with at most one pathspec and passes native-only flags through untouched.
+ * [SIDE-EFFECT]: Forces `ctx.payload.target = 'windows'` on win32 and updates `ctx.cmdBasename`/`ctx.args`.
+ */
 export function rewriteGitStatus(
   ctx: ExecutionContext,
   args: readonly string[],

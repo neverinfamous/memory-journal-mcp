@@ -1,4 +1,5 @@
 // @ts-nocheck
+// [BOUNDARY]: Keep free of heavy parser, interceptor, Zod, src/utils.ts, telemetry, or networking imports so --help/--version avoid eager module evaluation.
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -7,7 +8,7 @@ import { getAgentExecReadmeUrl } from './resolver-flag.js';
 import { convertToWindowsPath } from './path-convert.js';
 import { hasUnsafeWin32PathSyntax, isPathContained } from './path-safety.js';
 import type { ExecutionContext } from './interceptors/types.js';
-import { ANSI_RESET, ANSI_WARN } from './ansi.js';
+import { ANSI_RESET, ANSI_WARN, sanitizeBannerToken } from './ansi.js';
 
 const CLI_SCRIPT_FILE_EXTS = new Set(['.ts', '.js', '.mjs', '.cjs', '.py', '.sh', '.bash', '.ps1', '.bat', '.cmd']);
 const CLI_NON_EXEC_FILE_EXTS = new Set(['.sql', '.txt', '.md', '.jsonl', '.log', '.csv', '.xml', '.html', '.yaml', '.yml', '.env']);
@@ -50,6 +51,16 @@ export function clonePayloadShallow(payload: ExecPayload): ExecPayload {
   };
 }
 
+// [BOUNDARY]: Non-JSON return embeds intentional ANSI banner formatting for preformatted emission; sanitizes untrusted msg via sanitizeBannerToken and expects readmeUrl to be a trusted internal URL.
+export function formatUnknownOptionMessage(msg: string, isJson: boolean, readmeUrl?: string): string {
+  if (isJson) {
+    return `You passed a CLI flag to 'agent-exec.ts' (${msg}). 'agent-exec.ts' ONLY accepts a JSON payload file. Put your command and arguments INSIDE the JSON payload file.`;
+  }
+  const safeMsg = sanitizeBannerToken(msg);
+  const refUrl = readmeUrl ?? getAgentExecReadmeUrl();
+  return `\n   ${ANSI_WARN}🛠️ AUTONOMOUS HEALING: You passed a CLI flag to 'agent-exec.ts' (${safeMsg}).\n   'agent-exec.ts' ONLY accepts a JSON payload file. Put your command and arguments INSIDE the JSON payload file.\n   Ref: [AGENT_README.md](${refUrl})${ANSI_RESET}`;
+}
+
 export function printVersionAndExit(isJson: boolean, metaUrl: string): never {
   const version = resolvePackageVersion(metaUrl);
   console.log(isJson ? JSON.stringify({ version }) : version);
@@ -70,7 +81,7 @@ export function healDiskFileFallback(
     return { type: 'script', scriptPath: absPayloadPath, args: positionals.slice(1) };
   }
   if (CLI_NON_EXEC_FILE_EXTS.has(ext)) {
-    const msg = `'${payloadPath}' is a data/text file, not an executable binary or JSON payload.`;
+    const msg = `'${sanitizeBannerToken(payloadPath)}' is a data/text file, not an executable binary or JSON payload.`;
     if (isJson) onBlockText(msg);
     console.error(`\n${ANSI_WARN}   💡 AGENT HINT: ${msg}\n   🛠️ AUTONOMOUS HEALING: Execution blocked. Use 'read_file' to view file contents or an appropriate database tool. Ref: [AGENT_README.md](${getAgentExecReadmeUrl()})${ANSI_RESET}`);
     if (onBlockAfterLog !== undefined) onBlockAfterLog();
@@ -97,7 +108,7 @@ export function resolveContainedRealPath(candidatePath: string, rootPath: string
     const realCandidateRaw = fs.realpathSync.native(resolvedCandidate);
     return isPathContained(realCandidateRaw, realRootRaw) ? realCandidateRaw : null;
   } catch (err: unknown) {
-    const code = err !== null && typeof err === 'object' && 'code' in err ? err.code : undefined;
+    const code = cliErrorCodeOf(err);
     if (code !== 'ENOENT' && code !== 'ENOTDIR') {
       console.error(`⚠️ Root containment realpath warning (${candidatePath}): ${err instanceof Error ? err.message : String(err)}`);
     }
@@ -114,7 +125,7 @@ export function isPathContainedInRoot(candidatePath: string, rootPath: string): 
     const realCandidateRaw = fs.realpathSync.native(resolvedCandidate);
     return isPathContained(realCandidateRaw, realRootRaw);
   } catch (err: unknown) {
-    const code = err !== null && typeof err === 'object' && 'code' in err ? err.code : undefined;
+    const code = cliErrorCodeOf(err);
     if (code !== 'ENOENT' && code !== 'ENOTDIR') {
       console.error(`⚠️ Root containment realpath warning (${candidatePath}): ${err instanceof Error ? err.message : String(err)}`);
     }
@@ -148,29 +159,88 @@ function registerPluginExports(plugin: unknown, customInterceptors: Array<(ctx: 
   }
 }
 
+type PluginPathClassification =
+  | { kind: 'ok'; canonicalPath: string }
+  | { kind: 'not_found' }
+  | { kind: 'containment' };
+
+function isContainedMissingAncestor(absPluginPath: string, resolvedRoot: string): boolean {
+  try {
+    const realRoot = fs.realpathSync.native(resolvedRoot);
+    let cur = path.dirname(absPluginPath);
+    while (isPathContained(cur, resolvedRoot)) {
+      const curStat = fs.lstatSync(cur, { throwIfNoEntry: false });
+      if (curStat !== undefined) {
+        return !curStat.isSymbolicLink() && curStat.isDirectory() && isPathContained(fs.realpathSync.native(cur), realRoot);
+      }
+      const parent = path.dirname(cur);
+      if (parent === cur) break;
+      cur = parent;
+    }
+    return false;
+  } catch (err: unknown) {
+    const code = cliErrorCodeOf(err);
+    if (code !== 'ENOENT' && code !== 'ENOTDIR') {
+      console.error(`⚠️ Root containment realpath warning (${absPluginPath}): ${err instanceof Error ? err.message : String(err)}`);
+    }
+    return false;
+  }
+}
+
+// [BOUNDARY]: Only return 'not_found' when the nearest existing ancestor up to allowedRoot is a non-symlink directory whose realpath is contained within realpath(allowedRoot).
+function classifyContainedPluginPath(
+  absPluginPath: string,
+  allowedRoots: readonly string[],
+): PluginPathClassification {
+  let sawContainedNotFound = false;
+  for (const root of allowedRoots) {
+    const resolvedRoot = path.resolve(root);
+    if (!isPathContained(absPluginPath, resolvedRoot)) continue;
+    const canonical = resolveContainedRealPath(absPluginPath, resolvedRoot);
+    if (canonical !== null) return { kind: 'ok', canonicalPath: canonical };
+    if (sawContainedNotFound) continue;
+    let lst: fs.Stats | undefined;
+    try {
+      lst = fs.lstatSync(absPluginPath, { throwIfNoEntry: false });
+    } catch (err: unknown) {
+      const code = cliErrorCodeOf(err);
+      if (code !== 'ENOENT' && code !== 'ENOTDIR') continue;
+    }
+    if (lst === undefined && isContainedMissingAncestor(absPluginPath, resolvedRoot)) {
+      sawContainedNotFound = true;
+    }
+  }
+  return sawContainedNotFound ? { kind: 'not_found' } : { kind: 'containment' };
+}
+
 // [BOUNDARY]: Enforce extension allowlist and non-symlink realpath containment within allowedRoots before dynamic import into customInterceptors.
 export async function loadWorkspacePlugins(
   pluginPaths: readonly string[],
   allowedRoots: readonly string[],
   onContainmentError: (absPluginPath: string) => never,
   onLoadError?: (absPluginPath: string, err: unknown) => never,
+  onNotFoundError?: (absPluginPath: string) => never,
 ): Promise<void> {
   if (pluginPaths.length === 0) return;
   const { customInterceptors } = await import('./command-builder.js');
   await pluginPaths.reduce<Promise<void>>(async (prevPromise, pluginPath) => {
     await prevPromise;
     const absPluginPath = path.resolve(pluginPath);
-    if (!ALLOWED_PLUGIN_EXTS.has(path.extname(absPluginPath).toLowerCase())) {
+    if (
+      hasUnsafeWin32PathSyntax(pluginPath)
+      || hasUnsafeWin32PathSyntax(absPluginPath)
+      || !ALLOWED_PLUGIN_EXTS.has(path.extname(absPluginPath).toLowerCase())
+    ) {
       onContainmentError(absPluginPath);
     }
-    let canonicalPluginPath: string | null = null;
-    for (const root of allowedRoots) {
-      canonicalPluginPath = resolveContainedRealPath(absPluginPath, root);
-      if (canonicalPluginPath !== null) break;
+    const classification = classifyContainedPluginPath(absPluginPath, allowedRoots);
+    if (classification.kind === 'not_found') {
+      (onNotFoundError ?? onContainmentError)(absPluginPath);
     }
-    if (canonicalPluginPath === null) {
+    if (classification.kind !== 'ok') {
       onContainmentError(absPluginPath);
     }
+    const canonicalPluginPath = classification.canonicalPath;
     try {
       const plugin: unknown = await import(pathToFileURL(canonicalPluginPath).href);
       registerPluginExports(plugin, customInterceptors);
@@ -249,6 +319,7 @@ export function hasTopLevelCliFlag(
   return false;
 }
 
+// [INVARIANT]: Normalize top-level `-V` to `-v` before `parseArgs` runs so version checks match uniformly.
 export function normalizeTopLevelVersionArg(argv: readonly string[]): string[] {
   const out = [...argv];
   let seenPositionalPayload = false;
@@ -358,6 +429,7 @@ export function parseTimeoutOverride(cliTimeout: string | number | undefined): n
   return Math.min(numTimeout, MAX_TIMEOUT_MS);
 }
 
+// [SIDE-EFFECT]: Normalizes payload.cwd in-place for Windows targets; validates WSL2 /mnt/<drive> on host without overwriting payload.cwd, and skips host statSync for POSIX-internal WSL2 paths.
 export function resolveAndValidateCwd(payload: ExecPayload, onInvalidCwd: (cwd: string) => never): string {
   let hostMntCwdForStat: string | undefined;
   if (payload.cwd !== undefined && typeof payload.cwd === 'string') {
@@ -370,7 +442,7 @@ export function resolveAndValidateCwd(payload: ExecPayload, onInvalidCwd: (cwd: 
       } else {
         const origCwd = payload.cwd;
         payload.cwd = converted;
-        console.error(`\n${ANSI_WARN}   💡 AGENT HINT: Provided cwd '${origCwd}' is a WSL mount path.${ANSI_RESET}`);
+        console.error(`\n${ANSI_WARN}   💡 AGENT HINT: Provided cwd '${sanitizeBannerToken(origCwd)}' is a WSL mount path.${ANSI_RESET}`);
         console.error(`${ANSI_WARN}   🛠️ AUTONOMOUS HEALING: Auto-converting WSL cwd to Windows path... (Frictionless Recovery)${ANSI_RESET}`);
       }
     }
@@ -394,12 +466,13 @@ export function resolveAndValidateCwd(payload: ExecPayload, onInvalidCwd: (cwd: 
     : process.cwd();
 
   if (!isPosixInternalCwd) {
+    let st: fs.Stats | undefined;
     try {
-      const st = fs.statSync(cwd, { throwIfNoEntry: false });
-      if (st === undefined || !st.isDirectory()) {
-        onInvalidCwd(cwd);
-      }
+      st = fs.statSync(cwd, { throwIfNoEntry: false });
     } catch {
+      onInvalidCwd(cwd);
+    }
+    if (st === undefined || !st.isDirectory()) {
       onInvalidCwd(cwd);
     }
   }

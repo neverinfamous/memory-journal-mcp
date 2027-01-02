@@ -2,6 +2,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { hasUnsafeWin32PathSyntax, safeLstatSync } from './path-safety.js';
+import { sanitizeBannerToken } from './ansi.js';
 
 const BUNDLE_CACHE_TTL_MS = 250;
 const MAX_BUNDLE_CACHE_ENTRIES = 64;
@@ -64,7 +65,7 @@ export function tryRealpathNative(filePath: string): string | null {
   } catch (err: unknown) {
     const code = err !== null && typeof err === 'object' && 'code' in err ? err.code : undefined;
     if (code !== 'ENOENT' && code !== 'ENOTDIR' && code !== 'EACCES') {
-      console.error(`⚠️ Compiled commit script probe warning: ${err instanceof Error ? err.message : String(err)}`);
+      console.error(`⚠️ Compiled commit script probe warning: ${sanitizeBannerToken(err instanceof Error ? err.message : String(err))}`);
     }
     return null;
   }
@@ -84,6 +85,7 @@ function isAbsentOrNonSymlinkDir(dirPath: string): boolean {
   return st === undefined || (!st.isSymbolicLink() && st.isDirectory());
 }
 
+// [BOUNDARY]: Returns true (fail-closed) on symlinks or non-directories so callers reject unsafe/stale bundles.
 function hasNewerTsInDir(dirPath: string, targetMtimeMs: number, skipDirLstat = false): boolean {
   if (!skipDirLstat) {
     const dirStat = fs.lstatSync(dirPath, { throwIfNoEntry: false });
@@ -116,7 +118,7 @@ function hasValidCommitBundleDirs(repoRoot: string, scriptDir: string, scriptsDi
 }
 
 /**
- * [INTENT]: Resolve a fresh precompiled `dist/vendor/commit/commit.js` bundle for `scripts/commit.ts`
+ * [INTENT]: Resolve a fresh precompiled `dist/vendor/commit/commit.js` bundle for `scripts/commit.ts` / `src/vendor/commit/commit.ts`
  * so `pnpm [exec] tsx scripts/commit.ts` bypasses `pnpm.cmd` + `tsx` compilation overhead.
  */
 export function resolveFreshCompiledCommitBundle(
@@ -192,7 +194,7 @@ export function resolveFreshCompiledCommitBundle(
   } catch (err: unknown) {
     const code = err !== null && typeof err === 'object' && 'code' in err ? err.code : undefined;
     if (code !== 'ENOENT' && code !== 'ENOTDIR' && code !== 'EACCES') {
-      console.error(`⚠️ Compiled commit script probe warning: ${err instanceof Error ? err.message : String(err)}`);
+      console.error(`⚠️ Compiled commit script probe warning: ${sanitizeBannerToken(err instanceof Error ? err.message : String(err))}`);
     }
     return null;
   }

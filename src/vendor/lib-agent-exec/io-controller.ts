@@ -8,6 +8,7 @@ import { checkPrompt } from './prompt-detector.js';
 import { type ExecPayload } from './schema.js';
 import { DEFAULT_MAX_BUFFER, INFINITE_MAX_BUFFER, appendOutputTail, closeStreamsWithTimeout, createConfiguredOutputStream, hasAnsiTuiSequence, hasWebhookStream, pauseStreamUntilDrained } from './io-utils.js';
 import { EnvelopeStreamState } from './io-envelope-stream.js';
+import { logWarn } from './ansi.js';
 import { recordAgentIssue } from './utils.js';
 
 const STDIN_CHUNK_SIZE = 64 * 1024;
@@ -199,7 +200,9 @@ export class IOController {
       if (isStdoutPrompt || isStderrPrompt) {
         this.promptDebounceStage = 'confirm';
         this.promptStallTimer = setTimeout(() => {
-          this.promptStallTimer = null; this.promptDebounceStage = 'idle'; this.aborted = true;
+          this.promptStallTimer = null; this.promptDebounceStage = 'idle';
+          if (this.aborted || (this.stdoutEnded && this.stderrEnded)) return;
+          this.aborted = true;
           this.onStall(`Execution stalled: Process appears to be waiting for interactive input on ${isStdoutPrompt ? 'stdout' : 'stderr'}.`);
         }, PROMPT_STALL_TIMEOUT_MS - PROMPT_DEBOUNCE_MS);
       }
@@ -225,6 +228,7 @@ export class IOController {
     else this.stdoutFlushTimer = newTimer;
   }
 
+  // [INVARIANT]: Limit precedence is `maxBuffer`, then `min(truncateOutputLength * 2, 100 MiB)` floored at `DEFAULT_MAX_BUFFER`, else file-stream/default cap.
   private enforceBufferLimits(): boolean {
     if (this.payload.maxBuffer !== undefined) {
       const totalLen = this.streamManager.getBufferedLength(false) + this.envelopeStream.pendingLength + this.streamManager.getBufferedLength(true);
@@ -330,6 +334,12 @@ export class IOController {
     if (this.child.stdout) {
       this.child.stdout.on('data', (data: Buffer) => this.processData(false, data));
       this.child.stdout.on('end', () => this.processEnd(false));
+      this.child.stdout.on('error', (err: NodeJS.ErrnoException) => {
+        if (err.code !== 'EPIPE' && err.code !== 'EOF' && err.code !== 'ECONNRESET') {
+          if (this.isJson) recordAgentIssue('IO_STREAM_ERROR', `stdout stream error: ${err.message}`, this.payload);
+          else logWarn(`stdout stream error: ${err.message}`);
+        }
+      });
     }
   }
 
@@ -337,6 +347,12 @@ export class IOController {
     if (this.child.stderr) {
       this.child.stderr.on('data', (data: Buffer) => this.processData(true, data));
       this.child.stderr.on('end', () => this.processEnd(true));
+      this.child.stderr.on('error', (err: NodeJS.ErrnoException) => {
+        if (err.code !== 'EPIPE' && err.code !== 'EOF' && err.code !== 'ECONNRESET') {
+          if (this.isJson) recordAgentIssue('IO_STREAM_ERROR', `stderr stream error: ${err.message}`, this.payload);
+          else logWarn(`stderr stream error: ${err.message}`);
+        }
+      });
     }
   }
 
@@ -351,7 +367,16 @@ export class IOController {
     this.clearAllTimers();
 
     if (this.child.stdout) {
-      if (this.envelopeStream.pendingLength > 0) {
+      const trailingOut = this.stdoutDecoder.end();
+      if (trailingOut) {
+        const finalStr = this.finalizeStdout(trailingOut);
+        if (finalStr) {
+          this._stdoutTail = appendOutputTail(this._stdoutTail, finalStr);
+          const str = this.streamManager.processChunk(false, finalStr);
+          this.streamManager.addLength(false, str.length);
+          this.streamManager.writeData(false, str, this.payload.stdoutFile, this.payload.stderrFile);
+        }
+      } else if (this.envelopeStream.pendingLength > 0) {
         const finalStr = this.finalizeStdout('');
         if (finalStr) {
           this._stdoutTail = appendOutputTail(this._stdoutTail, finalStr);
@@ -364,6 +389,13 @@ export class IOController {
       if (str) { this.streamManager.addLength(false, str.length); this.streamManager.writeData(false, str, this.payload.stdoutFile, this.payload.stderrFile); }
     }
     if (this.child.stderr) {
+      const trailingErr = this.stderrDecoder.end();
+      if (trailingErr) {
+        this._stderrTail = appendOutputTail(this._stderrTail, trailingErr);
+        const str = this.streamManager.processChunk(true, trailingErr);
+        this.streamManager.addLength(true, str.length);
+        this.streamManager.writeData(true, str, this.payload.stdoutFile, this.payload.stderrFile);
+      }
       const str = this.streamManager.flushChunk(true);
       if (str) { this.streamManager.addLength(true, str.length); this.streamManager.writeData(true, str, this.payload.stdoutFile, this.payload.stderrFile); }
     }

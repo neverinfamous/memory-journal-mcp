@@ -2,13 +2,14 @@
 import { classifyJsInlineShortFlag } from '../argv/shell-cli-parsers.js';
 import { normalizeToolBasename } from '../argv/tool-specs.js';
 import { AUTONOMOUS_HEALING_MSG } from '../utils.js';
-import { ANSI_RESET, ANSI_WARN, logWarn } from '../ansi.js';
+import { ANSI_RESET, ANSI_WARN, logWarn, sanitizeBannerToken } from '../ansi.js';
 import {
   BODY_BATCH_REPLS, MYSQL_VALUE_FLAGS, NODE_VALUE_FLAGS, PSQL_VALUE_FLAGS, SQLITE_TWO_ARG_FLAGS, SQLITE_VALUE_FLAGS, TUI_COMMANDS,
   hasLuaInteractiveFlag, hasMongoInteractivePasswordPrompt, hasMongoNonInteractiveExec, hasPreDashSuCommand, inspectDbShortCluster,
   isBodyBatchReplInteractive, isContainerShellNonInteractive, isDbPasswordPromptShortCluster, isWrapperOrPmCommand, unwrapShellWrapperChain,
 } from './repl-tui-constants.js';
 import { inspectJsShortCluster, isContainerPwshNonInteractive, isPerlDebuggerFlag, isPerlExecShortCluster, isPerlValueShortCluster, isRubyValueShortCluster } from './repl-runtime-parsers.js';
+import { exitBlockedInterceptor } from './utils.js';
 
 const CONTAINER_TUI_COMMANDS: ReadonlySet<string> = new Set(TUI_COMMANDS.map(c => c.toLowerCase().replace(/\.exe$/, '')));
 const CONTAINER_META_HELP_FLAGS: ReadonlySet<string> = new Set(['--help', '-h', '--version', '-V']);
@@ -16,7 +17,7 @@ const DEFAULT_DB_CONN_VALUE_FLAGS: ReadonlySet<string> = new Set(['-h', '-p', '-
 const MONGO_CONN_VALUE_FLAGS: ReadonlySet<string> = new Set([...DEFAULT_DB_CONN_VALUE_FLAGS, '--username', '--password', '--authenticationDatabase', '--authenticationMechanism', '--tlsCAFile', '--tlsCertificateKeyFile']);
 const DB_CONN_VALUE_FLAGS_BY_CMD: Readonly<Record<string, ReadonlySet<string>>> = {
   sqlite3: SQLITE_VALUE_FLAGS,
-  'redis-cli': new Set(['-h', '-p', '-s', '-a', '-u', '--user', '--pass', '-n', '-r', '-i', '-d', '--ldb', '--cacert', '--cacertdir', '--cert', '--key', '--sni', '--pattern', '--rdb', '--count', '--intrinsic-latency', '--tls-ciphers', '--tls-ciphersuites']),
+  'redis-cli': new Set(['-h', '-p', '-s', '-a', '-u', '--user', '--pass', '-n', '-r', '-i', '-d', '--cacert', '--cacertdir', '--cert', '--key', '--sni', '--pattern', '--rdb', '--count', '--intrinsic-latency', '--tls-ciphers', '--tls-ciphersuites']),
   mongosh: MONGO_CONN_VALUE_FLAGS,
   mongo: MONGO_CONN_VALUE_FLAGS,
 };
@@ -120,6 +121,12 @@ function isContainerDbNonInteractive(baseCmd: string, containerCmdArgs: readonly
     return collectNonConnDbPositionals(baseCmd, containerCmdArgs).length >= 2;
   }
   if (baseCmd === 'redis-cli') {
+    for (let i = 0; i < containerCmdArgs.length; i++) {
+      const a = containerCmdArgs[i];
+      if (a === undefined || a === '--') break;
+      if (a === '--askpass' || a === '--ldb' || a === '--ldb-sync-mode') return false;
+      if (a.startsWith('-') && !a.includes('=') && REDIS_OK_VALUE_FLAGS.has(a)) i++;
+    }
     if (hasStdin || hasDbOkFlagBeforeDash(containerCmdArgs, REDIS_OK_FLAGS, REDIS_OK_VALUE_FLAGS, EMPTY_FLAG_SET)) return true;
     return collectNonConnDbPositionals(baseCmd, containerCmdArgs).length >= 1;
   }
@@ -220,12 +227,6 @@ function scanPythonPreScriptFlags(args: readonly string[]): { hasInteractive: bo
 
 const CONTAINER_JS_SUBCMDS: ReadonlySet<string> = new Set(['run', 'test', 'dev', 'build', 'x', 'task', 'serve', 'watch', 'repl', 'eval', 'bench', 'exec']);
 
-function jsShortClusterConsumesNext(arg: string, baseCmd: string): boolean {
-  if (!arg.startsWith('-') || arg.startsWith('--') || arg.length < 3 || arg.includes('=')) return false;
-  if (classifyJsInlineShortFlag(baseCmd, arg) !== null) return true;
-  return inspectJsShortCluster(arg, baseCmd === 'bun' || baseCmd === 'deno')?.consumesNext === true;
-}
-
 function hasContainerPhpInteractiveFlag(args: readonly string[]): boolean {
   for (let i = 0; i < args.length; i++) {
     const a = args[i];
@@ -276,7 +277,7 @@ function isContainerJsRuntimeNonInteractive(baseCmd: string, containerCmdArgs: r
       sawEvalFlag = true;
     }
     if (!hasOkFlag && matchesContainerFlagOrPrefix(a, JS_RUNTIME_OK_FLAGS)) hasOkFlag = true;
-    if (eqIdx === -1 && (JS_RUNTIME_VALUE_FLAGS.has(a) || JS_RUNTIME_VALUE_FLAGS.has(normFlag) || (isBunOrDeno && a === '-c') || jsShortClusterConsumesNext(a, baseCmd))) { i++; }
+    if (eqIdx === -1 && (JS_RUNTIME_VALUE_FLAGS.has(a) || JS_RUNTIME_VALUE_FLAGS.has(normFlag) || (isBunOrDeno && a === '-c') || shortCluster?.consumesNext === true || (!a.startsWith('--') && a.length >= 3 && classifyJsInlineShortFlag(baseCmd, a) !== null))) { i++; }
   }
   if (!sawEvalFlag && ((baseCmd === 'bun' && firstPos === 'repl') || (baseCmd === 'deno' && firstPos === 'repl') || (baseCmd === 'tsx' && firstPos === 'watch') || (baseCmd === 'node' && firstPos === 'inspect'))) {
     return false;
@@ -339,16 +340,16 @@ export function guardContainerCommandTarget(containerCmd: string, containerCmdAr
     const preDd = ddIdx === -1 ? effectiveCmdArgs : effectiveCmdArgs.slice(0, ddIdx);
     // [INVARIANT]: -h is a numeric scrollback option (not help) for less/screen, so it must not bypass the TUI hang block.
     if (!preDd.some(a => CONTAINER_META_HELP_FLAGS.has(a) && !(a === '-h' && (baseCmd === 'less' || baseCmd === 'screen')))) {
-      console.error(`\n${ANSI_WARN}   💡 AGENT HINT: '${label} ${containerCmd}' launches an interactive TUI application inside the container.${ANSI_RESET}\n${AUTONOMOUS_HEALING_MSG}`);
+      console.error(`\n${ANSI_WARN}   💡 AGENT HINT: '${label} ${sanitizeBannerToken(containerCmd)}' launches an interactive TUI application inside the container.${ANSI_RESET}\n${AUTONOMOUS_HEALING_MSG}`);
       logWarn(`   Because 'agent-exec.ts' is non-interactive, this will hang indefinitely.`);
-      process.exit(1);
+      exitBlockedInterceptor(1);
     }
     return;
   }
   if (ALL_CONTAINER_REPLS.has(baseCmd) && !isContainerCmdNonInteractive(baseCmd, effectiveCmdArgs, hasStdin)) {
-    console.error(`\n${ANSI_WARN}   💡 AGENT HINT: '${label} ${containerCmd}' targets an interactive shell/REPL inside the container.${ANSI_RESET}\n${AUTONOMOUS_HEALING_MSG}`);
+    console.error(`\n${ANSI_WARN}   💡 AGENT HINT: '${label} ${sanitizeBannerToken(containerCmd)}' targets an interactive shell/REPL inside the container.${ANSI_RESET}\n${AUTONOMOUS_HEALING_MSG}`);
     logWarn(`   Without execution flags (e.g., -c 'command') or a script file or stdin, it will hang indefinitely.`);
-    logWarn(`   Please provide a command or script to execute: e.g., ${label} <target> ${containerCmd} -c 'your command'`);
-    process.exit(1);
+    logWarn(`   Please provide a command or script to execute: e.g., ${label} <target> ${sanitizeBannerToken(containerCmd)} -c 'your command'`);
+    exitBlockedInterceptor(1);
   }
 }

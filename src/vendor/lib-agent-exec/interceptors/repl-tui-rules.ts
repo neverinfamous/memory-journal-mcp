@@ -16,17 +16,153 @@ export const REPL_COMMANDS: readonly string[] = [
   'pwsh', 'pwsh.exe', 'powershell', 'powershell.exe', 'cmd', 'cmd.exe', 'wsl', 'wsl.exe', 'adb', 'adb.exe',
   'bash', 'bash.exe', 'sh', 'sh.exe', 'zsh', 'zsh.exe', 'ash', 'ash.exe', 'dash', 'dash.exe', 'bun', 'bun.exe', 'bun.cmd',
   'ruby', 'ruby.exe', 'ruby.cmd', 'perl', 'perl.exe', 'perl.cmd',
-  'ts-node', 'ts-node.exe', 'ts-node.cmd', 'tsx', 'tsx.exe', 'tsx.cmd', 'deno', 'deno.exe', 'irb', 'irb.exe', 'iex', 'iex.exe', 'php', 'php.exe', 'lua', 'lua.exe', 'irssi', 'irssi.exe', 'mysql', 'mysql.exe', 'psql', 'psql.exe', 'sqlite3', 'sqlite3.exe', 'sqlite', 'sqlite.exe',
-  'redis-cli', 'redis-cli.exe', 'mongo', 'mongo.exe', 'mongosh', 'mongosh.exe', 'pry', 'pry.exe', 'tinker', 'tinker.exe', 'scala', 'scala.exe', 'clojure', 'clojure.exe', 'sbcl', 'sbcl.exe', 'ghci', 'ghci.exe', 'erl', 'erl.exe', 'hugs', 'hugs.exe', 'kdb', 'kdb.exe', 'q', 'q.exe', 'r', 'r.exe', 'R', 'R.exe',
-  'ssh', 'ssh.exe', 'sftp', 'sftp.exe', 'ftp', 'ftp.exe', 'telnet', 'telnet.exe', 'openssl', 'openssl.exe',
+  'ts-node', 'ts-node.exe', 'ts-node.cmd', 'tsx', 'tsx.exe', 'tsx.cmd', 'deno', 'deno.exe', 'irb', 'irb.exe', 'iex', 'iex.exe', 'php', 'php.exe', 'lua', 'lua.exe', 'irssi', 'irssi.exe',
+  'mysql', 'mysql.exe', 'mysql.cmd', 'psql', 'psql.exe', 'psql.cmd', 'sqlite3', 'sqlite3.exe', 'sqlite3.cmd', 'sqlite', 'sqlite.exe', 'sqlite.cmd',
+  'redis-cli', 'redis-cli.exe', 'redis-cli.cmd', 'mongo', 'mongo.exe', 'mongo.cmd', 'mongosh', 'mongosh.exe', 'mongosh.cmd',
+  'pry', 'pry.exe', 'tinker', 'tinker.exe', 'scala', 'scala.exe', 'clojure', 'clojure.exe', 'sbcl', 'sbcl.exe', 'ghci', 'ghci.exe', 'erl', 'erl.exe', 'hugs', 'hugs.exe', 'kdb', 'kdb.exe', 'q', 'q.exe', 'r', 'r.exe', 'R', 'R.exe',
+  'ssh', 'ssh.exe', 'ssh.cmd', 'sftp', 'sftp.exe', 'ftp', 'ftp.exe', 'telnet', 'telnet.exe', 'openssl', 'openssl.exe',
 ];
 
 const BASE_TUI_COMMANDS = [
   'less', 'more', 'vi', 'vim', 'nvim', 'nano', 'emacs', 'top', 'htop', 'tmux', 'screen',
-  'lazygit', 'lazydocker', 'k9s', 'ncdu', 'fzf', 'mut', 'mc', 'micro', 'w3m', 'lynx',
+  'lazygit', 'lazydocker', 'k9s', 'ncdu', 'fzf', 'mutt', 'mc', 'micro', 'w3m', 'lynx',
   'links', 'btop', 'nmon', 'glances', 'vimdiff', 'joe', 'bat', 'glow', 'tig', 'nmtui',
-  'minikube', 'k3d', 'alsamixer', 'cfdisk', 'cgdisk', 'parted', 'irssi',
+  'alsamixer', 'cfdisk', 'cgdisk', 'parted', 'irssi',
 ];
+
+const TMUX_BATCH_SUBCMDS: ReadonlySet<string> = new Set([
+  'ls', 'list-sessions', 'list-windows', 'list-panes', 'list-keys', 'list-clients', 'has-session', 'has', 'kill-session',
+  'kill-server', 'kill-window', 'send-keys', 'send', 'capture-pane', 'display-message', 'show-options', 'show', 'set-option', 'set',
+  'source-file', 'source', 'rename-session', 'rename-window', 'select-window', 'select-pane',
+]);
+
+const TMUX_GLOBAL_VALUE_FLAGS: ReadonlySet<string> = new Set(['-L', '-S', '-f', '-c', '-T']);
+const TMUX_NEW_VALUE_CHARS: ReadonlySet<string> = new Set(['c', 'e', 'f', 'F', 'n', 's', 't', 'x', 'y']);
+const SCREEN_VALUE_FLAGS: ReadonlySet<string> = new Set(['-c', '-e', '-h', '-p', '-r', '-R', '-s', '-S', '-t', '-T']);
+const SCREEN_VALUE_FLAG_CHARS: ReadonlySet<string> = new Set(['c', 'e', 'h', 'p', 'r', 'R', 's', 'S', 't', 'T']);
+const PARTED_VALUE_FLAGS: ReadonlySet<string> = new Set(['-a', '--align']);
+const FZF_VALUE_FLAGS: ReadonlySet<string> = new Set([
+  '--query', '-q', '--prompt', '--header', '--preview', '--bind', '--delimiter', '-d',
+  '--nth', '-n', '--with-nth', '--color', '--layout', '--height', '--margin', '--padding',
+  '--border', '--info', '--tiebreak', '--algo', '--scheme',
+]);
+const BAT_VALUE_FLAGS: ReadonlySet<string> = new Set([
+  '-l', '--language', '--theme', '--style', '--color', '--paging', '--pager',
+  '-r', '--line-range', '-H', '--highlight-line', '--tabs', '--wrap', '--terminal-width',
+  '--map-syntax', '--file-name', '--decorations', '--italic-text', '--config-file',
+]);
+
+function isTmuxNonInteractive(args: readonly string[]): boolean {
+  let sub = '';
+  let subIdx = -1;
+  for (let i = 0; i < args.length; i++) {
+    const a = args[i] ?? '';
+    if (a === '--') break;
+    if (a === '-V') return true;
+    if (TMUX_GLOBAL_VALUE_FLAGS.has(a)) { i++; continue; }
+    if (!a.startsWith('-')) { sub = a; subIdx = i; break; }
+  }
+  if (TMUX_BATCH_SUBCMDS.has(sub)) return true;
+  if (sub !== 'new' && sub !== 'new-session' && sub !== 'new-window') return false;
+  for (let i = subIdx + 1; i < args.length; i++) {
+    const a = args[i] ?? '';
+    if (a === '--' || !a.startsWith('-') || a === '-') return false;
+    if (a.startsWith('--')) continue;
+    for (let k = 1; k < a.length; k++) {
+      const ch = a[k] ?? '';
+      if (ch === 'd') return true;
+      if (TMUX_NEW_VALUE_CHARS.has(ch)) {
+        if (k === a.length - 1) i++;
+        break;
+      }
+    }
+  }
+  return false;
+}
+
+function scanScreenShortFlags(a: string): { hasD: boolean; hasM: boolean; consumesNext: boolean } {
+  let hasD = false;
+  let hasM = false;
+  for (let k = 1; k < a.length; k++) {
+    const code = a.charCodeAt(k);
+    if (!((code >= 65 && code <= 90) || (code >= 97 && code <= 122))) break;
+    const ch = a[k] ?? '';
+    if (code === 68 || code === 100) hasD = true;
+    else if (code === 77 || code === 109) hasM = true;
+    if (SCREEN_VALUE_FLAG_CHARS.has(ch)) {
+      return { hasD, hasM, consumesNext: k === a.length - 1 };
+    }
+  }
+  return { hasD, hasM, consumesNext: false };
+}
+
+function isScreenNonInteractive(args: readonly string[]): boolean {
+  let hasD = false;
+  let hasM = false;
+  for (let i = 0; i < args.length; i++) {
+    const a = args[i] ?? '';
+    if (a === '--' || !a.startsWith('-') || a === '-') return false;
+    if (a === '-ls' || a === '-list' || a === '-X' || a === '-v' || a === '--version') return true;
+    if (SCREEN_VALUE_FLAGS.has(a)) { i++; continue; }
+    if (!a.startsWith('--') && a.length >= 2) {
+      const scanned = scanScreenShortFlags(a);
+      if (scanned.hasD) hasD = true;
+      if (scanned.hasM) hasM = true;
+      if (scanned.consumesNext) i++;
+      if (hasD && hasM) return true;
+    }
+  }
+  return false;
+}
+
+function isPartedNonInteractive(args: readonly string[]): boolean {
+  for (let i = 0; i < args.length; i++) {
+    const a = args[i] ?? '';
+    if (a === '--') return false;
+    if (a === '-s' || a === '--script' || a === '-l' || a === '--list' || a === '-h' || a === '--help' || a === '-v' || a === '--version') return true;
+    if (PARTED_VALUE_FLAGS.has(a)) i++;
+  }
+  return false;
+}
+
+function isFzfNonInteractive(args: readonly string[]): boolean {
+  for (let i = 0; i < args.length; i++) {
+    const a = args[i] ?? '';
+    if (a === '--') return false;
+    if (a === '-f' || a === '--filter' || a.startsWith('--filter=') || a === '--version' || a === '--help' || a === '-h') return true;
+    if (FZF_VALUE_FLAGS.has(a)) i++;
+  }
+  return false;
+}
+
+function isBatNonInteractive(args: readonly string[]): boolean {
+  for (let i = 0; i < args.length; i++) {
+    const a = args[i] ?? '';
+    if (a === '--') return i + 1 < args.length;
+    if (a === '--list-themes' || a === '--list-languages' || a === '-L' || a === '--version' || a === '-V' || a === '--help' || a === '-h') return true;
+    if (a.startsWith('-')) {
+      if (BAT_VALUE_FLAGS.has(a)) i++;
+      continue;
+    }
+    return true;
+  }
+  return false;
+}
+
+/**
+ * [INTENT]: Detached/query/batch invocations of multiplexers, partitioners, fuzzy finders and pagers never attach a TTY, so blocking them is a false positive.
+ * [INVARIANT]: Only exempts forms that are provably non-interactive; stops at `--` and skips value-flag operands so bare `tmux`, `screen`, `fzf`, `bat -l json`, `parted /dev/x` stay blocked.
+ */
+export function isTuiNonInteractiveForm(cmd: string, args: readonly string[]): boolean {
+  switch (cmd) {
+    case 'tmux': return isTmuxNonInteractive(args);
+    case 'screen': return isScreenNonInteractive(args);
+    case 'parted': return isPartedNonInteractive(args);
+    case 'fzf': return isFzfNonInteractive(args);
+    case 'bat': return isBatNonInteractive(args);
+    default: return false;
+  }
+}
 
 export const TUI_COMMANDS: readonly string[] = [...BASE_TUI_COMMANDS, ...BASE_TUI_COMMANDS.map((c) => `${c}.exe`)];
 export const TUI_BASE_SET: ReadonlySet<string> = new Set(BASE_TUI_COMMANDS.map((c) => c.toLowerCase()));
@@ -72,6 +208,7 @@ function isWordCode(code: number): boolean {
 const FAST_SSH_HINT_RE = /ssh/i;
 const FAST_WATCH_HINT_RE = /watch|journalctl/i;
 
+/** [INVARIANT]: Fast-path prefilter; new command tokens must mirror `FAST_BODY_TOKEN_BITS` or prefix checks to avoid silent bypass. */
 export function scanBodyFastFlags(text: string): number {
   let bits = 0;
   let i = 0;
@@ -123,6 +260,8 @@ export interface BodyFastFlagSummary {
   readonly watchBits: number;
 }
 
+const UNWRAPPED_DB_MASK = BODY_FAST_BIT_TUI | BODY_FAST_BIT_REPL | BODY_FAST_BIT_WATCH_SHELL;
+
 export function summarizeBodyFastFlags(
   body: string,
   sanitized: string,
@@ -136,7 +275,7 @@ export function summarizeBodyFastFlags(
   const bodyBits = scanBodyFastFlags(body);
   // [INVARIANT]: `dbSanitized` only replaces quoted spans in `sanitized` with `__arg__`, which cannot set any fast-flag bit.
   const dbBits = (dbSanitized === body || (body === sanitized && !hasBslash)) ? bodyBits : scanBodyFastFlags(dbSanitized);
-  const unwrappedDbBits = (dbBits & (BODY_FAST_BIT_TUI | BODY_FAST_BIT_REPL | BODY_FAST_BIT_WATCH_SHELL)) !== 0 || !hasBslash
+  const unwrappedDbBits = (dbBits & UNWRAPPED_DB_MASK) === UNWRAPPED_DB_MASK || !hasBslash
     ? dbBits
     : (getUnwrappedDb() === dbSanitized ? dbBits : scanBodyFastFlags(getUnwrappedDb()));
   const checkTui = ((bodyBits | dbBits | unwrappedDbBits) & BODY_FAST_BIT_TUI) !== 0
@@ -203,7 +342,7 @@ export function isAdbShellInteractive(restArgs: readonly string[]): boolean {
   let sawShell = false;
   for (let i = 0; i < restArgs.length; i++) {
     const a = restArgs[i] ?? '';
-    if (a === '--') break;
+    if (a === '--') return sawShell && i + 1 >= restArgs.length;
     if (!sawShell) {
       if (a === '-s' || a === '-H' || a === '-P' || a === '-L' || a === '-t') { i++; continue; }
       if (a.startsWith('-')) continue;
@@ -219,7 +358,7 @@ export function isAdbShellInteractive(restArgs: readonly string[]): boolean {
 
 export const BODY_BATCH_REPLS: ReadonlySet<string> = new Set(['scala', 'clojure', 'sbcl', 'kdb', 'q', 'r']);
 const BODY_BATCH_VALUE_FLAGS: ReadonlySet<string> = new Set(['--load', '-cp', '-classpath', '--classpath', '-encoding', '--encoding', '-i', '-T', '-A']);
-const BODY_BATCH_EXEC_FLAGS: ReadonlySet<string> = new Set(['-e', '--eval', '-c', '-f', '--file', '--script', '--batch', '--slave', '-M', '-X']);
+const BODY_BATCH_EXEC_FLAGS: ReadonlySet<string> = new Set(['-e', '--eval', '-c', '-f', '--file', '--script', '--batch', '--slave', '--non-interactive', '--quit', '-M', '-X']);
 
 export function isBodyBatchReplInteractive(restArgs: readonly string[]): boolean {
   for (let i = 0; i < restArgs.length; i++) {

@@ -1,4 +1,7 @@
 // @ts-nocheck
+/**
+ * [INTENT]: Leaf-layer O(N) quote-stripping helpers for shell scripts.
+ */
 import {
   type ShellDialect,
   findDoubleQuotedBacktickEnd,
@@ -7,53 +10,67 @@ import {
   findDoubleQuotedParenSubstEnd,
   findPwshBlockCommentEnd,
   isPwshCommentBoundaryChar,
+  isPwshDoubleQuote,
+  isPwshSingleQuote,
+  scanPwshHereString,
 } from './shell-subst.js';
+import { findAnsiCSingleQuoteClose } from './shell-escape-decode.js';
 import { scanPosixHeredocSpans } from './shell-heredoc.js';
 
 const STRIP_COMMENT_PREV_RE = /[\s;(|&)]/;
-const STRIP_PWSH_COMMENT_PREV_RE = /[\s;(|&){]/;
 const STRIP_POSIX_JUMP_RE = /['"`\\#$<>]/g;
-const STRIP_PWSH_JUMP_RE = /['"`<#$]/g;
+const STRIP_PWSH_JUMP_RE = /['"\u2018\u2019\u201a\u201b\u201c\u201d\u201e@`<#$]/g;
+const PWSH_SMART_QUOTE_RE = /[\u2018-\u201e]/;
 
 export function scanPwshSingleQuotedPiece(src: string, startQuoteIdx: number): { closeEnd: number; piece: string } {
   let cur = startQuoteIdx + 1;
   let chunkStart = cur;
   let piece = '';
   while (cur < src.length) {
-    const q = src.indexOf("'", cur);
-    if (q === -1) { piece += src.slice(chunkStart); return { closeEnd: src.length, piece }; }
-    if (src[q + 1] === "'") { piece += `${src.slice(chunkStart, q)}'`; cur = q + 2; chunkStart = cur; continue; }
-    piece += src.slice(chunkStart, q);
-    return { closeEnd: q + 1, piece };
+    if (!isPwshSingleQuote(src[cur])) { cur++; continue; }
+    if (isPwshSingleQuote(src[cur + 1])) { piece += `${src.slice(chunkStart, cur)}'`; cur += 2; chunkStart = cur; continue; }
+    piece += src.slice(chunkStart, cur);
+    return { closeEnd: cur + 1, piece };
   }
+  piece += src.slice(chunkStart);
   return { closeEnd: src.length, piece };
 }
 
 function scanStripQuoteEnd(source: string, i: number, isPwsh: boolean): number | null {
   const ch = source[i];
   const next = source[i + 1];
-  if (!isPwsh && ch === '$' && next === "'") {
-    let end = i + 2;
-    while (end < source.length) {
-      if (source[end] === '\\') { end += 2; continue; }
-      if (source[end] === "'") return end + 1;
-      end++;
-    }
-    return source.length;
+  if (isPwsh && ch === '@') {
+    const hs = scanPwshHereString(source, i);
+    return hs !== null ? hs.endIdx : null;
   }
-  if (ch === "'") {
+  if (!isPwsh && ch === '$' && next === "'") {
+    const end = findAnsiCSingleQuoteClose(source, i + 2);
+    return end < source.length ? end + 1 : source.length;
+  }
+  if (isPwsh ? isPwshSingleQuote(ch) : ch === "'") {
     if (!isPwsh) {
       const q = source.indexOf("'", i + 1);
       return q === -1 ? source.length : q + 1;
     }
-    return scanPwshSingleQuotedPiece(source, i).closeEnd;
+    return findPwshSingleQuoteEnd(source, i);
   }
-  if (ch === '"' || (!isPwsh && ch === '$' && next === '"')) {
+  if ((isPwsh ? isPwshDoubleQuote(ch) : ch === '"') || (!isPwsh && ch === '$' && next === '"')) {
     return findDoubleQuotedEndWithSubst(source, ch === '$' ? i + 1 : i, isPwsh);
   }
   return null;
 }
 
+const STRIP_CMD_JUMP_RE = /["^]/g;
+
+function findPwshSingleQuoteEnd(source: string, openIdx: number): number {
+  let cur = openIdx + 1;
+  while (cur < source.length) {
+    if (!isPwshSingleQuote(source[cur])) { cur++; continue; }
+    if (isPwshSingleQuote(source[cur + 1])) { cur += 2; continue; }
+    return cur + 1;
+  }
+  return source.length;
+}
 function stripCmdQuotedText(source: string): string {
   const len = source.length;
   const hasCaret = source.includes('^');
@@ -65,9 +82,11 @@ function stripCmdQuotedText(source: string): string {
       if (q === -1) break;
       i = q;
     } else {
-      const ch = source[i];
-      if (ch === '^' && i + 1 < len) { i++; continue; }
-      if (ch !== '"') continue;
+      STRIP_CMD_JUMP_RE.lastIndex = i;
+      const m = STRIP_CMD_JUMP_RE.exec(source);
+      if (m === null) break;
+      i = m.index;
+      if (source.charCodeAt(i) === 94) { if (i + 1 < len) i++; continue; }
     }
     let end = i + 1;
     while (end < len) {
@@ -85,13 +104,12 @@ function stripCmdQuotedText(source: string): string {
   return cursor === 0 ? source : (cursor < len ? `${out}${source.slice(cursor)}` : out);
 }
 
-/** [INTENT]: Strip quoted and ANSI-C spans from a shell snippet in O(N) while preserving unquoted operators. */
+/** [INTENT]: Strip quoted and ANSI-C spans from a shell snippet in O(N) while preserving unquoted operators. [BOUNDARY]: POSIX heredoc bodies, comments, backticks, `$(...)`, `${...}`, and `<(...)`/`>(...)` spans are skipped verbatim. */
 export function stripQuotedShellText(source: string, dialect: ShellDialect = 'posix'): string {
-  if (!source.includes("'") && !source.includes('"')) return source;
+  if (!source.includes("'") && !source.includes('"') && !(dialect === 'pwsh' && PWSH_SMART_QUOTE_RE.test(source))) return source;
   if (dialect === 'cmd') return stripCmdQuotedText(source);
   const isPwsh = dialect === 'pwsh';
   const escChar = isPwsh ? '`' : '\\';
-  const commentPrevRe = isPwsh ? STRIP_PWSH_COMMENT_PREV_RE : STRIP_COMMENT_PREV_RE;
   const jumpRe = isPwsh ? STRIP_PWSH_JUMP_RE : STRIP_POSIX_JUMP_RE;
   const heredocs = !isPwsh ? scanPosixHeredocSpans(source) : [];
   let hdIdx = 0;
@@ -112,7 +130,9 @@ export function stripQuotedShellText(source: string, dialect: ShellDialect = 'po
     if (isPwsh && ch === '<' && source[i + 1] === '#' && isPwshCommentBoundaryChar(i === 0 ? undefined : source[i - 1])) {
       pos = findPwshBlockCommentEnd(source, i); continue;
     }
-    if (ch === '#' && (i === 0 || commentPrevRe.test(source[i - 1] ?? ''))) {
+    if (ch === '#' && (isPwsh
+      ? isPwshCommentBoundaryChar(i === 0 ? undefined : source[i - 1])
+      : (i === 0 || STRIP_COMMENT_PREV_RE.test(source[i - 1] ?? '')))) {
       const nl = source.indexOf('\n', i + 1);
       if (nl === -1) break;
       pos = nl + 1; continue;

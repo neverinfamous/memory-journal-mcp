@@ -2,6 +2,7 @@
 import path from 'node:path';
 import { stripVTControlCharacters } from 'node:util';
 import type { ExecPayload } from './schema.js';
+import { isQuietBooleanExitCode1 } from './exit-code-policy.js';
 import type { sendDatadogTelemetry as SendDatadogTelemetryFn } from './telemetry-datadog.js';
 import { generateTraceId } from './telemetry-otlp.js';
 
@@ -31,6 +32,7 @@ const DEV_EXIT_CMDS: ReadonlySet<string> = new Set([
 ]);
 const DEV_EXIT_ARGS: ReadonlySet<string> = new Set(['test', 'vitest', 'jest', 'pytest', 'playwright', 'cypress']);
 const DEV_EXIT_MSG_RE = /Command exited with code/;
+const EXIT_CODE_1_MSG_RE = /Command exited with code 1(?:$|[^\d])/;
 const DEV_CMD_EXT_RE = /\.(cmd|exe)$/i;
 const DEV_TEST_ARG_RE = /^(?:test(?::.*|-.*)?|coverage)$/i;
 const DEV_EVAL_SCRIPT_CMD_RE = /\b(?:pnpm|npm|bun|yarn|npx|tsc|eslint|prettier|vitest|jest|pytest|playwright)\s+(?:run\s+)?(?:lint|typecheck|test|check|build)\b/i;
@@ -94,7 +96,9 @@ function isNonFatalTelemetryWarning(cleanMsg: string): boolean {
     || cleanMsg.includes('OTLP telemetry warning:')
     || cleanMsg.includes('Ignoring unreadable AGENT_EXEC_ENV_FILE')
     || cleanMsg.includes('Invalid DD_SITE')
-    || cleanMsg.includes('Ignoring invalid OTLP endpoint');
+    || cleanMsg.includes('Ignoring invalid OTLP endpoint')
+    || cleanMsg.includes('Issue log write failed:')
+    || cleanMsg.includes('Event log write failed:');
 }
 
 function dispatchConsoleErrorTelemetry(
@@ -103,7 +107,6 @@ function dispatchConsoleErrorTelemetry(
   cleanMsg: string,
 ): void {
   if (isNonFatalTelemetryWarning(cleanMsg)) {
-    // Non-fatal telemetry warnings must not recurse or emit spurious issue records.
     return;
   }
   if (cleanMsg.includes('AUTONOMOUS HEALING')) {
@@ -143,6 +146,13 @@ function dispatchConsoleErrorTelemetry(
   }
   if ((cleanMsg.includes('❌') || cleanMsg.includes('Error:')) && !isSuppressedDevExitMessage(cleanMsg, ctx)) {
     const stderrTail = rt.getLastStderrTail(500);
+    if (
+      EXIT_CODE_1_MSG_RE.test(cleanMsg) &&
+      ctx.activeExecPayload !== undefined &&
+      isQuietBooleanExitCode1(ctx.activeExecPayload, stderrTail)
+    ) {
+      return;
+    }
     rt.recordAgentIssue(
       'EXECUTION_ERROR',
       cleanMsg.trim(),
@@ -153,7 +163,7 @@ function dispatchConsoleErrorTelemetry(
 }
 
 /**
- * [INTENT]: Idempotently wrap `console.error` to record autonomous healing, timeouts, and execution errors.
+ * [INTENT]: Idempotently wrap `console.error` to record autonomous healing, timeouts, stalls, maxBuffer overflows, and execution errors.
  * [SIDE-EFFECT]: Mutates global `console.error` once per process (guarded by `Symbol.for`).
  */
 export function installConsoleErrorHook(
@@ -174,7 +184,7 @@ export function installConsoleErrorHook(
       const cleanMsg = msg.includes('\u001b') || msg.includes('\u009b') ? stripVTControlCharacters(msg) : msg;
       dispatchConsoleErrorTelemetry(rt, getContext(), cleanMsg);
     } catch {
-      // Telemetry inspection must never suppress or crash stderr logging.
+      // [INVARIANT]: Telemetry inspection must never suppress or crash stderr logging.
     } finally {
       inHook = false;
     }

@@ -12,25 +12,28 @@ import {
   isDoasInteractiveFlag,
   isSudoInteractiveFlag,
   isWrapperConsumingShortCluster,
-  parseSuCommandShortFlag,
+  matchesLongValueFlagPrefix,
   resolveWrapperDoubleDashIndex,
   skipLeadingEnvOptionsAndAssigns,
+  tryUnwrapSuCommandFlag,
 } from './wrapper-helpers.js';
 import {
+  BUN_PRE_INLINE_STOP_FLAGS,
+  BUN_PRE_VALUE_FLAGS,
   ENV_ASSIGN_RE,
   PM_DELEGATE_SUBCOMMANDS,
   PM_RUNNER_DIR_FLAGS,
   PM_SHORT_BOOL_CHARS,
   PM_WRAPPER_BASES,
   SYSTEM_WRAPPER_CHAIN_SET,
+  SYSTEM_WRAPPER_SHORT_VALUE_CHARS,
   SYSTEM_WRAPPER_VALUE_FLAGS,
+  WIN_EXEC_EXT_RE,
   getPmShortValueChars,
   isPmCommonValueFlag,
   normalizeToolBasename,
   readEnvSplitFlagValue,
 } from './tool-specs.js';
-
-const CMD_WIN_EXT_RE = /\.(?:exe|cmd|bat)$/i;
 
 export type PmIncludeMode = boolean | 'exec-only';
 
@@ -64,7 +67,7 @@ function extractCleanPmTargetBase(tok: string): string {
     if (ch !== "'" && ch !== '"' && ch !== ')') break;
     end--;
   }
-  return (end < tail.length ? tail.slice(0, end) : tail).replace(CMD_WIN_EXT_RE, '').toLowerCase();
+  return (end < tail.length ? tail.slice(0, end) : tail).replace(WIN_EXEC_EXT_RE, '').toLowerCase();
 }
 
 function readPmCallFlag(
@@ -148,9 +151,6 @@ function tryConsumePmCallFlag(
   return { matched: true, immediate: false, pendingCall: callTarget.parsed, consumesNext: callTarget.consumesNext };
 }
 
-const BUN_PRE_INLINE_STOP_FLAGS: ReadonlySet<string> = new Set(['-e', '--eval', '-p', '--print']);
-const BUN_PRE_VALUE_FLAGS: ReadonlySet<string> = new Set(['-r', '--preload', '--env-file', '--tsconfig-override', '--conditions']);
-
 function resolvePmFlagStep(
   firstBase: string,
   t: string,
@@ -174,6 +174,23 @@ function resolvePmFlagStep(
     || (isClusterValue && pmCluster.attachedValue === undefined)
   );
   return { ...(cwdOverride !== undefined ? { cwdOverride } : {}), consumesNext };
+}
+
+function tryConsumePmDelegateSubcommand(
+  t: string,
+  allowRunSub: boolean,
+  pendingCall: ParsedPmCall | null | undefined,
+  targetIndex: number,
+  cwdOverride: string | undefined,
+  shellMode: boolean,
+): { action: 'none' | 'continue' | 'return'; result?: PmDelegationResult | null } {
+  if (t.startsWith('-')) return { action: 'none' };
+  const low = t.toLowerCase();
+  if (!PM_DELEGATE_SUBCOMMANDS.has(low) || (!allowRunSub && low === 'run')) return { action: 'none' };
+  if ((low === 'exec' || low === 'x') && pendingCall !== undefined) {
+    return { action: 'return', result: pendingCall === null ? null : { ...pendingCall, targetIndex, cwdOverride, shellMode } };
+  }
+  return { action: 'continue' };
 }
 
 /**
@@ -202,15 +219,10 @@ export function inspectPmWrapperTokens(
       return resolvePmDoubleDash(restArgs, i, sawSub, implicitYarn, pendingCall, cwdOverride, shellMode);
     }
 
-    if (!sawSub && !t.startsWith('-')) {
-      const low = t.toLowerCase();
-      if (PM_DELEGATE_SUBCOMMANDS.has(low) && (allowRunSub || low !== 'run')) {
-        if ((low === 'exec' || low === 'x') && pendingCall !== undefined) {
-          return pendingCall === null ? null : { ...pendingCall, targetIndex: i, cwdOverride, shellMode };
-        }
-        sawSub = true;
-        continue;
-      }
+    if (!sawSub) {
+      const subStep = tryConsumePmDelegateSubcommand(t, allowRunSub, pendingCall, i, cwdOverride, shellMode);
+      if (subStep.action === 'return') return subStep.result ?? null;
+      if (subStep.action === 'continue') { sawSub = true; continue; }
     }
 
     if ((firstBase === 'pnpm' || firstBase === 'pnpx') && (t === '--shell-mode' || t === '--shell-mode=true' || (sawSub && (t === '-c' || t === '-s')))) {
@@ -248,7 +260,8 @@ function unwrapEnvSplitOption(curArgs: readonly string[], idx: number): { cmdBas
   const k = skipLeadingEnvOptionsAndAssigns(combined);
   if (k >= combined.length) return null;
   const inner = combined[k] ?? '';
-  return { cmdBasename: inner.replace(/^.*[/\\]/, '').toLowerCase(), args: combined.slice(k + 1) };
+  const innerSlash = Math.max(inner.lastIndexOf('/'), inner.lastIndexOf('\\'));
+  return { cmdBasename: (innerSlash >= 0 ? inner.slice(innerSlash + 1) : inner).toLowerCase(), args: combined.slice(k + 1) };
 }
 
 export interface UnwrappedWrapperChain {
@@ -259,20 +272,125 @@ export interface UnwrappedWrapperChain {
   readonly truncated?: boolean;
 }
 
-function tryUnwrapSuCommandFlag(curArgs: readonly string[], idx: number): { body: string | undefined } | null {
-  const a = curArgs[idx] ?? '';
-  if (a === '--command') return { body: curArgs[idx + 1] };
-  if (a.startsWith('--command=')) return { body: a.slice('--command='.length) };
-  const shortSu = parseSuCommandShortFlag(a);
-  if (shortSu === null) return null;
-  return { body: shortSu.attached.length > 0 ? shortSu.attached : curArgs[idx + 1] };
+function tryHandleEnvSplit(curArgs: readonly string[], i: number): { action: 'none' | 'continue' | 'unwrap'; envSplit?: { cmdBasename: string; args: string[] }; skipNext?: boolean } {
+  const splitSpec = readEnvSplitFlagValue(curArgs[i] ?? '', curArgs[i + 1]);
+  if (splitSpec === null) return { action: 'none' };
+  const envSplit = unwrapEnvSplitOption(curArgs, i);
+  if (envSplit !== null) return { action: 'unwrap', envSplit };
+  return { action: 'continue', skipNext: splitSpec.consumesNext };
 }
 
 export function isWrapperOrPmCommand(cmdBasename: string, includePm = true): boolean {
   const slash = Math.max(cmdBasename.lastIndexOf('/'), cmdBasename.lastIndexOf('\\'));
   const curBase = (slash >= 0 ? cmdBasename.slice(slash + 1) : cmdBasename).toLowerCase();
   if (SYSTEM_WRAPPER_CHAIN_SET.has(curBase)) return true;
-  return includePm && PM_WRAPPER_BASES.has(normalizeToolBasename(curBase));
+  if (!includePm) return false;
+  return PM_WRAPPER_BASES.has(curBase.includes('.') ? normalizeToolBasename(curBase) : curBase);
+}
+
+type WrapperScanResult =
+  | { kind: 'interactive' }
+  | { kind: 'rewrite'; cmdBasename: string; args: string[] }
+  | { kind: 'next'; index: number }
+  | { kind: 'done' };
+
+function hasTrailingWrapperCommand(noExt: string, curArgs: readonly string[], from: number): boolean {
+  const valFlags = SYSTEM_WRAPPER_VALUE_FLAGS[noExt];
+  for (let j = from; j < curArgs.length; j++) {
+    const t = curArgs[j] ?? '';
+    if (t === '--') return j + 1 < curArgs.length;
+    if (t.startsWith('-') && t.length > 1) {
+      if (valFlags?.has(t) === true || isWrapperConsumingShortCluster(noExt, t) || (valFlags !== undefined && matchesLongValueFlagPrefix(noExt, valFlags, t))) j++;
+      continue;
+    }
+    if (ENV_ASSIGN_RE.test(t)) continue;
+    return true;
+  }
+  return false;
+}
+
+function isWrapperEditFlag(noExt: string, a: string): boolean {
+  if (noExt !== 'sudo') return false;
+  if (a === '--edit') return true;
+  if (!a.startsWith('-') || a.startsWith('--') || a.length < 2) return false;
+  const valChars = SYSTEM_WRAPPER_SHORT_VALUE_CHARS['sudo'];
+  for (let i = 1; i < a.length; i++) {
+    const ch = a[i] ?? '';
+    if (ch === 'e' || valChars?.has(ch) === true) return ch === 'e';
+  }
+  return false;
+}
+
+function trySpecialSystemWrapperStep(
+  noExt: string,
+  curArgs: readonly string[],
+  i: number,
+): WrapperScanResult | { kind: 'continue'; skipNext: boolean } | null {
+  const a = curArgs[i];
+  if (a === undefined) return { kind: 'done' };
+  if ((noExt === 'sudo' && isSudoInteractiveFlag(a)) || (noExt === 'doas' && isDoasInteractiveFlag(a))) {
+    // [INVARIANT]: `-i`/`-s`/`--login`/`--shell` are interactive only when no inner command follows (`sudo -i ls` is non-interactive); `sudoedit` (`-e`) always stays blocked.
+    const consumesNext = isWrapperConsumingShortCluster(noExt, a);
+    if (isWrapperEditFlag(noExt, a) || !hasTrailingWrapperCommand(noExt, curArgs, i + (consumesNext ? 2 : 1))) return { kind: 'interactive' };
+    return { kind: 'continue', skipNext: consumesNext };
+  }
+  const suStep = noExt === 'su' ? tryUnwrapSuCommandFlag(curArgs, i) : null;
+  if (suStep !== null) {
+    return suStep.body !== undefined
+      ? { kind: 'rewrite', cmdBasename: 'sh', args: ['-c', suStep.body] }
+      : { kind: 'done' };
+  }
+  const flagKey = noExt === 'wsl' ? a.toLowerCase() : a;
+  if (noExt === 'wsl' && (flagKey === '-e' || flagKey === '--exec')) {
+    return i + 1 < curArgs.length ? { kind: 'next', index: i + 1 } : { kind: 'done' };
+  }
+  if (noExt === 'env') {
+    const splitRes = tryHandleEnvSplit(curArgs, i);
+    if (splitRes.action === 'unwrap' && splitRes.envSplit !== undefined) {
+      return { kind: 'rewrite', cmdBasename: splitRes.envSplit.cmdBasename, args: splitRes.envSplit.args };
+    }
+    if (splitRes.action === 'continue') {
+      return { kind: 'continue', skipNext: splitRes.skipNext === true };
+    }
+  }
+  return null;
+}
+
+function scanSystemWrapperArgs(curBase: string, noExt: string, curArgs: readonly string[]): WrapperScanResult {
+  const valFlags = SYSTEM_WRAPPER_VALUE_FLAGS[curBase] ?? SYSTEM_WRAPPER_VALUE_FLAGS[noExt];
+  let skippedPosArg = false;
+  let sawPidFlag = false;
+
+  for (let i = 0; i < curArgs.length; i++) {
+    const a = curArgs[i];
+    if (a === undefined) break;
+    if (a === '--') {
+      if (noExt === 'su') return { kind: 'done' };
+      const c = resolveWrapperDoubleDashIndex(noExt, curArgs, i, skippedPosArg, sawPidFlag);
+      return c < curArgs.length ? { kind: 'next', index: c } : { kind: 'done' };
+    }
+    const special = trySpecialSystemWrapperStep(noExt, curArgs, i);
+    if (special !== null) {
+      if (special.kind === 'continue') {
+        if (special.skipNext) i++;
+        continue;
+      }
+      return special;
+    }
+    const flagKey = noExt === 'wsl' ? a.toLowerCase() : a;
+    const tsFlag = noExt === 'taskset' ? classifyTasksetFlag(a) : 'none';
+    // [INTENT]: Exclude chrt attached-value flags (-T/-P/-D) so a trailing 'p' inside their value is not misclassified as --pid.
+    const isChrtPid = noExt === 'chrt' && (a === '-p' || a === '--pid' || (a.startsWith('-') && !a.startsWith('--') && /^-[^TPD]*p/.test(a)));
+    if (tsFlag === 'pid' || isChrtPid) { sawPidFlag = true; }
+    else if (tsFlag === 'cpu-attached') { skippedPosArg = true; continue; }
+    if ((valFlags !== undefined && (valFlags.has(flagKey) || matchesLongValueFlagPrefix(noExt, valFlags, flagKey))) || isWrapperConsumingShortCluster(noExt, a)) { i++; continue; }
+    if (a.startsWith('-')) continue;
+    if ((noExt === 'env' || noExt === 'sudo') && a.includes('=') && ENV_ASSIGN_RE.test(a)) continue;
+    if (noExt === 'su' || ((noExt === 'taskset' || noExt === 'chrt') && sawPidFlag)) continue;
+    if (!skippedPosArg && (noExt === 'timeout' || ((noExt === 'taskset' || noExt === 'chrt') && !sawPidFlag))) { skippedPosArg = true; continue; }
+    return { kind: 'next', index: i };
+  }
+  return { kind: 'done' };
 }
 
 /**
@@ -294,58 +412,36 @@ export function unwrapCommandWrapperChain(
   for (let depth = 0; depth < 16; depth++) {
     if (!SYSTEM_WRAPPER_CHAIN_SET.has(curBase)) {
       if (includePm === false) { completedEarly = true; break; }
-      const pm = PM_WRAPPER_BASES.has(normalizeToolBasename(curBase)) ? inspectPmWrapperTokens(curBase, curArgs, includePm !== 'exec-only') : null;
+      const pmKey = curBase.includes('.') ? normalizeToolBasename(curBase) : curBase;
+      const pm = PM_WRAPPER_BASES.has(pmKey) ? inspectPmWrapperTokens(curBase, curArgs, includePm !== 'exec-only') : null;
       if (pm === null) { completedEarly = true; break; }
       curBase = pm.base; curArgs = pm.args; clonedArgs = pm.args;
       continue;
     }
 
-    const noExt = normalizeToolBasename(curBase);
+    const noExt = curBase.includes('.') ? normalizeToolBasename(curBase) : curBase;
     if (noExt === 'wsl') viaWsl = true;
-    const valFlags = SYSTEM_WRAPPER_VALUE_FLAGS[curBase] ?? SYSTEM_WRAPPER_VALUE_FLAGS[noExt];
-    let skippedPosArg = false, sawPidFlag = false, nextIdx = -1;
-
-    for (let i = 0; i < curArgs.length; i++) {
-      const a = curArgs[i];
-      if (a === undefined) break;
-      if (a === '--') {
-        if (noExt === 'su') { nextIdx = -1; break; }
-        const c = resolveWrapperDoubleDashIndex(noExt, curArgs, i, skippedPosArg, sawPidFlag);
-        nextIdx = c < curArgs.length ? c : -1;
-        break;
-      }
-      if ((noExt === 'sudo' && isSudoInteractiveFlag(a)) || (noExt === 'doas' && isDoasInteractiveFlag(a))) {
-        return { cmdBasename: 'bash', args: [], viaWsl, wasUnwrapped: true };
-      }
-      const suStep = noExt === 'su' ? tryUnwrapSuCommandFlag(curArgs, i) : null;
-      if (suStep !== null) {
-        if (suStep.body !== undefined) { curBase = 'sh'; clonedArgs = ['-c', suStep.body]; curArgs = clonedArgs; nextIdx = -2; }
-        break;
-      }
-      const flagKey = noExt === 'wsl' ? a.toLowerCase() : a;
-      if (noExt === 'wsl' && (flagKey === '-e' || flagKey === '--exec')) { nextIdx = i + 1; break; }
-      if (noExt === 'env') {
-        const envSplit = unwrapEnvSplitOption(curArgs, i);
-        if (envSplit !== null) { curBase = envSplit.cmdBasename; curArgs = envSplit.args; clonedArgs = envSplit.args; nextIdx = -2; break; }
-      }
-      const tsFlag = noExt === 'taskset' ? classifyTasksetFlag(a) : 'none';
-      if (tsFlag === 'pid' || (noExt === 'chrt' && (a === '-p' || a === '--pid'))) sawPidFlag = true;
-      else if (tsFlag === 'cpu-attached') { skippedPosArg = true; continue; }
-      if ((valFlags !== undefined && valFlags.has(flagKey)) || isWrapperConsumingShortCluster(noExt, a)) { i++; continue; }
-      if (a.startsWith('-')) continue;
-      if ((noExt === 'env' || noExt === 'sudo') && ENV_ASSIGN_RE.test(a)) continue;
-      if (noExt === 'su') continue;
-      if (!skippedPosArg && (noExt === 'timeout' || ((noExt === 'taskset' || noExt === 'chrt') && !sawPidFlag))) { skippedPosArg = true; continue; }
-      nextIdx = i;
+    const scan = scanSystemWrapperArgs(curBase, noExt, curArgs);
+    if (scan.kind === 'interactive') {
+      // [INVARIANT]: Normalize interactive sudo/doas flags (-i/-s/-e) to bare bash so downstream interactive-shell guards trigger.
+      return { cmdBasename: 'bash', args: [], viaWsl, wasUnwrapped: true };
+    }
+    if (scan.kind === 'rewrite') {
+      curBase = scan.cmdBasename;
+      clonedArgs = scan.args;
+      curArgs = scan.args;
+      continue;
+    }
+    if (scan.kind === 'done' || curArgs[scan.index] === undefined) {
+      completedEarly = true;
       break;
     }
-
-    if (nextIdx === -2) continue;
-    if (nextIdx === -1 || curArgs[nextIdx] === undefined) { completedEarly = true; break; }
-    const innerCmd = curArgs[nextIdx] ?? '';
-    const innerSlash = Math.max(innerCmd.lastIndexOf('/'), innerCmd.lastIndexOf('\\'));
+    const innerCmd = curArgs[scan.index] ?? '';
+    const innerRest = curArgs.slice(scan.index + 1);
+    const isSpacedInner = innerRest.length === 0 && (innerCmd.includes(' ') || innerCmd.includes('\t'));
+    const innerSlash = isSpacedInner ? -1 : Math.max(innerCmd.lastIndexOf('/'), innerCmd.lastIndexOf('\\'));
     curBase = (innerSlash >= 0 ? innerCmd.slice(innerSlash + 1) : innerCmd).toLowerCase();
-    clonedArgs = curArgs.slice(nextIdx + 1);
+    clonedArgs = innerRest;
     curArgs = clonedArgs;
   }
 

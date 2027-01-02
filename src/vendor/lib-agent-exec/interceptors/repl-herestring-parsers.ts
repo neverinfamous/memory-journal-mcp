@@ -1,8 +1,8 @@
 // @ts-nocheck
-import { SYSTEM_WRAPPER_VALUE_FLAGS, readEnvSplitFlagValue } from '../argv/tool-specs.js';
+import { ENV_ASSIGN_RE as ENV_ASSIGN_TOK_RE, POSIX_SHELL_BASE_SET as POSIX_HERE_SHELLS, SYSTEM_WRAPPER_VALUE_FLAGS, readEnvSplitFlagValue } from '../argv/tool-specs.js';
 import { type ShellProgramIR, parseShellProgram } from '../shell-ir/shell-parser.js';
 import { tokenizeEnvSplitString } from '../wsl-env-sanitizer.js';
-import { resolveRawHerestrPrefix } from './repl-ansi-c-decoder.js';
+import { isPosixShellStdinReaderArgs, resolveRawHerestrPrefix } from './repl-ansi-c-decoder.js';
 import { scanGluedHerestringTail } from './repl-quote-decoder.js';
 import {
   classifyTasksetFlag,
@@ -10,10 +10,7 @@ import {
   resolveWrapperDoubleDashIndex,
   skipLeadingEnvOptionsAndAssigns,
 } from './repl-shell-quote-utils.js';
-import { findPosixShellCAndBody } from './system-command-context.js';
 
-const POSIX_HERE_SHELLS: ReadonlySet<string> = new Set(['bash', 'sh', 'zsh', 'ash', 'dash']);
-const ENV_ASSIGN_TOK_RE = /^[A-Za-z_][A-Za-z0-9_]*=/;
 const PRE_CMD_HERESTR_TOK_RE = /^(?:\d*|[A-Za-z_][A-Za-z0-9_]*=[\s\S]*|(?:[0-9]+|&)?(?:>>?|<>|<&|>&|<)[\s\S]*)$/;
 const HERESTR_FD_PREFIX_RE = /^(?:\d*|(?:[0-9]+|&)?(?:>>?|<>|<&|>&)\S*)$/;
 const HERESTR_NON_HERE_REDIR_RE = /^(?:[0-9]+|&)?(?:>>?|<>|<&|>&|<)/;
@@ -25,13 +22,32 @@ export interface PreHereCacheEntry {
   readonly wordEnd: number;
 }
 const HERE_POS_ARG_WRAPPERS: ReadonlySet<string> = new Set(['timeout', 'chrt', 'taskset']);
-const HERE_EXTRA_WRAPPERS: ReadonlySet<string> = new Set(['command', 'builtin', 'nohup', 'setsid', 'taskset']);
+const HERE_EXTRA_WRAPPERS: ReadonlySet<string> = new Set(['command', 'builtin']);
 const HERE_BS_ESC_RE = /\\(.)/g;
 const HERE_QUOTES_RE = /['"]/g;
 
+function findFirstUnquotedHerestringIdx(seg: string): number {
+  let quote = '';
+  for (let i = 0; i < seg.length; i++) {
+    const ch = seg.charAt(i);
+    if (quote === "'") {
+      if (ch === "'") quote = '';
+      continue;
+    }
+    if (ch === '\\') { i++; continue; }
+    if (quote === '"') {
+      if (ch === '"') quote = '';
+      continue;
+    }
+    if (ch === "'" || ch === '"') { quote = ch; continue; }
+    if (ch === '<' && seg[i + 1] === '<' && seg[i + 2] === '<') return i;
+  }
+  return -1;
+}
+
 export function extractPosixHerestringTail(seg: string, head: string, hasCBody: boolean): string | null {
-  if (hasCBody) return null;
-  const hereIdx = seg.lastIndexOf('<<<');
+  if (hasCBody || !seg.includes('<<<')) return null;
+  const hereIdx = findFirstUnquotedHerestringIdx(seg);
   if (hereIdx === -1) return null;
   const cleanHead = head.split(/[<>]/, 1)[0] ?? '';
   const firstTok = (seg.slice(0, hereIdx).trimEnd().split(/\s+/)[0] ?? '').split(/[<>]/, 1)[0] ?? '';
@@ -43,6 +59,7 @@ export function extractPosixHerestringTail(seg: string, head: string, hasCBody: 
 }
 
 function normalizeHerestrTok(tok: string): string {
+  if (!tok.includes('\\') && !tok.includes("'") && !tok.includes('"')) return tok;
   return tok.replace(HERE_BS_ESC_RE, '$1').replace(HERE_QUOTES_RE, '');
 }
 
@@ -74,10 +91,12 @@ function startsWithPosixShellNoC(toks: readonly string[], depth = 0): boolean {
         if (splitRes !== null) return splitRes;
       }
       if (t.startsWith('-')) {
+        if (activeWrap === 'command' && (t === '-v' || t === '-V' || (!t.startsWith('--') && /^-[a-zA-Z]*[vV]/.test(t)))) return false;
         const tsFlag = activeWrap === 'taskset' ? classifyTasksetFlag(t) : 'none';
         if (tsFlag === 'pid' || (activeWrap === 'chrt' && (t === '-p' || t === '--pid'))) sawPid = true;
         else if (tsFlag === 'cpu-attached') { skippedPos = true; i++; continue; }
-        i += (!t.includes('=') && SYSTEM_WRAPPER_VALUE_FLAGS[activeWrap]?.has(t) === true) || isWrapperConsumingShortCluster(activeWrap, t) ? 2 : 1;
+        const wrapTok = activeWrap === 'wsl' ? t.toLowerCase() : t;
+        i += (!t.includes('=') && SYSTEM_WRAPPER_VALUE_FLAGS[activeWrap]?.has(wrapTok) === true) || isWrapperConsumingShortCluster(activeWrap, t) ? 2 : 1;
         continue;
       }
       if (!skippedPos && HERE_POS_ARG_WRAPPERS.has(activeWrap) && (activeWrap === 'timeout' || !sawPid)) { skippedPos = true; i++; continue; }
@@ -94,7 +113,7 @@ function startsWithPosixShellNoC(toks: readonly string[], depth = 0): boolean {
       i++;
       continue;
     }
-    return POSIX_HERE_SHELLS.has(base) && findPosixShellCAndBody(normToks.slice(i + 1), true).flagIdx === -1;
+    return POSIX_HERE_SHELLS.has(base) && isPosixShellStdinReaderArgs(normToks, i + 1);
   }
   return false;
 }
@@ -147,10 +166,12 @@ function collectChainedHerestrOffsets(
     }
     const tok = source.slice(i, tokEnd);
     const herePos = tok.indexOf('<<<');
-    if (herePos !== -1 && herePos === tok.length - 3 && HERESTR_FD_PREFIX_RE.test(tok.slice(0, herePos))) {
-      let opIdx = tokEnd;
-      while (opIdx < endIdx && (source.charCodeAt(opIdx) === 32 || source.charCodeAt(opIdx) === 9)) opIdx++;
-      if (opIdx >= endIdx) break;
+    if (herePos !== -1 && HERESTR_FD_PREFIX_RE.test(tok.slice(0, herePos))) {
+      let opIdx = herePos === tok.length - 3 ? tokEnd : i + herePos + 3;
+      if (herePos === tok.length - 3) {
+        while (opIdx < endIdx && (source.charCodeAt(opIdx) === 32 || source.charCodeAt(opIdx) === 9)) opIdx++;
+        if (opIdx >= endIdx) break;
+      }
       const tail = scanGluedHerestringTail(source, opIdx);
       offsets.push({ offset: tail.restStart, firstSpanEnd: tail.firstSpanEnd, wordEnd: tail.restStart });
       i = tail.restStart;
@@ -198,6 +219,7 @@ export function slicePreHereRawPrefix(
   return body.slice(segStart, effStart);
 }
 
+// [SIDE-EFFECT]: Mutates shared preHereCache (including chained <<< offsets) and outWordEnd.value.
 export function extractPreCmdHerestringBody(
   segTokens: readonly string[],
   bodyAfterSpan: string | (() => string),

@@ -59,6 +59,7 @@ export class EnvelopeStreamState {
     if (tailToParse.trim().length > 0) {
       const current = parseEnvelopeFromTail(tailToParse);
       if (current !== null) return current;
+      if (this.consumedEnvelopeIsLatest) return null;
     }
     return this._lastParsedEnvelope;
   }
@@ -119,8 +120,6 @@ export class EnvelopeStreamState {
     }
     if (copiedUntil < completed.length) {
       outParts.push(`${completed.slice(copiedUntil)}\n`);
-    } else if (copiedUntil === 0) {
-      outParts.push(`${completed}\n`);
     }
   }
 

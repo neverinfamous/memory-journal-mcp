@@ -1,19 +1,20 @@
 // @ts-nocheck
-import { AUTONOMOUS_HEALING_MSG } from '../utils.js';
 import { ANSI_RESET, ANSI_WARN, sanitizeBannerToken } from '../ansi.js';
+import { AUTONOMOUS_HEALING_MSG } from '../utils.js';
+import { healFragmentedGhApiPlaceholders, scanGhInvocation } from './cloud-cli-gh-scan.js';
+export { healFragmentedGhApiPlaceholders };
 import {
   GH_VALUE_FLAGS,
   collectCliSubcommands,
   handleGhCommandGuards,
-  isGhBooleanOverlap,
-  isGhHomepageShortFlag,
   normalizeGhJsonAndJqArgs,
-  scanGhShortCluster,
 } from './cloud-cli-gh.js';
+import { getCaseAwareEnvValue } from './git-add-broad-scan.js';
 import { type ExecutionContext } from './types.js';
+import { exitBlockedInterceptor } from './utils.js';
 
 const CLOUD_VALUE_FLAGS: ReadonlySet<string> = new Set([
-  '--config', '-c', '--cwd', '--env', '--profile', '--project', '--token', '--api-key', '--team',
+  '--config', '-c', '--global-config', '-Q', '--local-config', '-A', '--cwd', '--env', '--profile', '--project', '--scope', '-S', '--token', '--api-key', '--team',
 ]);
 const GCLOUD_VALUE_FLAGS: ReadonlySet<string> = new Set([
   '--project', '--configuration', '--account', '--impersonate-service-account', '--format', '--verbosity', '--billing-project',
@@ -23,7 +24,9 @@ const CARGO_VALUE_FLAGS: ReadonlySet<string> = new Set([
   '-Z', '--color', '--config', '-C', '--explain', '--target', '-j', '--jobs', '--message-format',
 ]);
 const AWS_VALUE_FLAGS: ReadonlySet<string> = new Set([
-  '--profile', '--region', '--output', '--endpoint-url',
+  '--profile', '--region', '--output', '--endpoint-url', '--query',
+  '--color', '--ca-bundle', '--cli-read-timeout', '--cli-connect-timeout',
+  '--cli-input-json', '--cli-input-yaml', '--cli-binary-format',
 ]);
 const TF_VALUE_FLAGS: ReadonlySet<string> = new Set([
   '-chdir', '-var', '-var-file', '-target', '-replace', '-state', '-state-out', '-backup', '-lock-timeout', '-parallelism',
@@ -31,7 +34,7 @@ const TF_VALUE_FLAGS: ReadonlySet<string> = new Set([
 
 function exitBlocked(hint: string): never {
   console.error(`\n${ANSI_WARN}   💡 AGENT HINT: ${hint}${ANSI_RESET}\n${AUTONOMOUS_HEALING_MSG}`);
-  process.exit(1);
+  exitBlockedInterceptor(1);
 }
 
 const CLOUD_CLI_BASE_CMDS = new Set([
@@ -49,6 +52,7 @@ const CLOUD_CMD_TO_BASE: ReadonlyMap<string, string> = new Map(
     [cmd, cmd],
     [`${cmd}.exe`, cmd],
     [`${cmd}.cmd`, cmd],
+    [`${cmd}.bat`, cmd],
   ]),
 );
 const CLOUD_INTERACTIVE_INIT_SET: ReadonlySet<string> = new Set(['init', 'create']);
@@ -57,27 +61,50 @@ const AZ_IDENTITY_FLAGS: ReadonlySet<string> = new Set(['--service-principal', '
 
 const CLOUD_LOGIN_PREFIX_RE = /^login:/i;
 const TRACKER_TOKEN_FLAGS: ReadonlySet<string> = new Set(['--token']);
+const CLOUD_AUTH_TOKEN_FLAGS: ReadonlySet<string> = new Set(['--token', '--api-key']);
+const GCLOUD_CRED_FILE_FLAGS: ReadonlySet<string> = new Set(['--cred-file']);
 const ANSIBLE_SHORT_J_RE = /^-[v]*J[v]*$/;
 const ANSIBLE_VAULT_PASS_FLAGS: ReadonlySet<string> = new Set(['--vault-password-file', '--vault-id']);
 const ANSIBLE_REKEY_PASS_FLAGS: ReadonlySet<string> = new Set(['--new-vault-password-file', '--new-vault-id']);
 
-function handleCloudAndPackageAuth(cmdBasename: string, baseCmd: string, args: string[], onSync?: () => void): void {
+const AWS_NON_INTERACTIVE_CONFIGURE_SUBCMDS: ReadonlySet<string> = new Set([
+  'get', 'set', 'list', 'list-profiles', 'export-credentials', 'add-model', 'import', 'help',
+]);
+
+function handleCloudCliAuth(cmdBasename: string, baseCmd: string, args: string[], onSync?: () => void): void {
+  const cloudPos = collectCliSubcommands(args, CLOUD_VALUE_FLAGS);
+  const sub0 = cloudPos[0] ?? '';
+  const sub0Login = sub0 === 'login' || sub0 === 'auth:login' || CLOUD_LOGIN_PREFIX_RE.test(sub0) || (sub0 === 'auth' && cloudPos[1] === 'login');
+  // [INVARIANT]: `login:list` only lists accounts, and `--token`/`--api-key` supply credentials without a prompt.
+  if (sub0Login && sub0 !== 'login:list' && !hasAnyFlagOrPrefix(collectPreDoubleDashFlags(args, CLOUD_VALUE_FLAGS), CLOUD_AUTH_TOKEN_FLAGS)) {
+    exitBlocked(`'${cmdBasename} ${sanitizeBannerToken(sub0 || 'login')}' is highly interactive and will hang. Use API tokens via environment variables instead.`);
+  }
+  // [INVARIANT]: Only CLIs known to accept `-y` get it injected; elsewhere an unknown flag would turn a hang into a usage error.
+  if (CLOUD_INTERACTIVE_INIT_SET.has(sub0) && baseCmd === 'wrangler') {
+    const ddIdx = args.indexOf('--');
+    const preDd = ddIdx === -1 ? args : args.slice(0, ddIdx);
+    if (!preDd.includes('-y') && !preDd.includes('--yes')) {
+      if (ddIdx !== -1) args.splice(ddIdx, 0, '-y');
+      else args.push('-y');
+      onSync?.();
+      console.error(`\n${ANSI_WARN}   🛠️ AUTONOMOUS HEALING: '${cmdBasename} ${sub0}' is highly interactive. Automatically injecting '-y' to prevent hanging... (Frictionless Recovery)${ANSI_RESET}`);
+    }
+  }
+}
+
+function resolvePayloadOrProcessEnv(payloadEnv: Record<string, string> | undefined, key: string): string {
+  return getCaseAwareEnvValue(payloadEnv, key) ?? process.env[key] ?? '';
+}
+
+function handleCloudAndPackageAuth(
+  cmdBasename: string,
+  baseCmd: string,
+  args: string[],
+  payloadEnv: Record<string, string> | undefined,
+  onSync?: () => void,
+): void {
   if (CLOUD_CLI_BASE_CMDS.has(baseCmd)) {
-    const cloudPos = collectCliSubcommands(args, CLOUD_VALUE_FLAGS);
-    const sub0 = cloudPos[0] ?? '';
-    if (sub0 === 'login' || sub0 === 'auth:login' || CLOUD_LOGIN_PREFIX_RE.test(sub0) || (sub0 === 'auth' && cloudPos[1] === 'login')) {
-      exitBlocked(`'${cmdBasename} ${sub0 || 'login'}' is highly interactive and will hang. Use API tokens via environment variables instead.`);
-    }
-    if (CLOUD_INTERACTIVE_INIT_SET.has(sub0)) {
-      const ddIdx = args.indexOf('--');
-      const preDd = ddIdx === -1 ? args : args.slice(0, ddIdx);
-      if (!preDd.includes('-y') && !preDd.includes('--yes')) {
-        if (ddIdx !== -1) args.splice(ddIdx, 0, '-y');
-        else args.push('-y');
-        onSync?.();
-        console.error(`\n${ANSI_WARN}   🛠️ AUTONOMOUS HEALING: '${cmdBasename} ${sub0}' is highly interactive. Automatically injecting '-y' to prevent hanging... (Frictionless Recovery)${ANSI_RESET}`);
-      }
-    }
+    handleCloudCliAuth(cmdBasename, baseCmd, args, onSync);
     return;
   }
 
@@ -92,7 +119,10 @@ function handleCloudAndPackageAuth(cmdBasename: string, baseCmd: string, args: s
   if (baseCmd === 'cargo') {
     const cargoPos = collectCliSubcommands(args, CARGO_VALUE_FLAGS);
     const cargoSub = cargoPos[0]?.startsWith('+') ? cargoPos[1] : cargoPos[0];
-    if (cargoSub === 'login' || cargoSub === 'publish') {
+    const cargoPreDd = collectPreDoubleDashFlags(args, CARGO_VALUE_FLAGS);
+    const cargoNonInteractive = (cargoSub === 'publish' && (cargoPreDd.includes('--dry-run') || resolvePayloadOrProcessEnv(payloadEnv, 'CARGO_REGISTRY_TOKEN').length > 0))
+      || (cargoSub === 'login' && cargoPos.length > (cargoPos[0]?.startsWith('+') ? 2 : 1));
+    if ((cargoSub === 'login' || cargoSub === 'publish') && !cargoNonInteractive) {
       exitBlocked(`'cargo login/publish' is interactive. Blocking execution.`);
     }
     return;
@@ -100,15 +130,18 @@ function handleCloudAndPackageAuth(cmdBasename: string, baseCmd: string, args: s
 
   if (baseCmd === 'aws') {
     const awsPos = collectCliSubcommands(args, AWS_VALUE_FLAGS);
-    if (awsPos[0] === 'configure') {
+    if (awsPos[0] === 'configure' && (awsPos[1] === undefined || !AWS_NON_INTERACTIVE_CONFIGURE_SUBCMDS.has(awsPos[1]))) {
       exitBlocked(`'aws configure' is interactive. Use environment variables instead.`);
+    }
+    if (awsPos[0] === 'sso' && awsPos[1] === 'login' && awsPos[2] !== 'help') {
+      exitBlocked(`'aws sso login' is interactive. Use pre-authenticated credentials or environment variables instead.`);
     }
     return;
   }
 
   if (baseCmd === 'gcloud') {
     const gPos = collectCliSubcommands(args, GCLOUD_VALUE_FLAGS);
-    const isInteractiveAuth = gPos[0] === 'auth' && (gPos[1] === 'login' || (gPos[1] === 'application-default' && gPos[2] !== 'print-access-token'));
+    const isInteractiveAuth = gPos[0] === 'auth' && ((gPos[1] === 'login' && !hasAnyFlagOrPrefix(collectPreDoubleDashFlags(args, GCLOUD_VALUE_FLAGS), GCLOUD_CRED_FILE_FLAGS)) || (gPos[1] === 'application-default' && gPos[2] === 'login'));
     if (isInteractiveAuth) {
       exitBlocked(`'gcloud auth login' / 'application-default' is interactive. Use service accounts instead.`);
     }
@@ -170,145 +203,6 @@ function resolveValueFlagsForHelp(baseCmd: string): ReadonlySet<string> {
   return CLOUD_VALUE_FLAGS;
 }
 
-interface GhInvocationScan {
-  posArgs: string[];
-  hasHelp: boolean;
-  hasWeb: boolean;
-  ddIdx: number;
-  sawJson: boolean;
-  sawJq: boolean;
-  needsJsonOrJqNorm: boolean;
-}
-
-function scanGhClusterFlags(
-  arg: string,
-  posArgs: readonly string[],
-  isRepoHomeNow: boolean,
-  isRunListNow: boolean,
-  state: { hasHelp: boolean; hasWeb: boolean; sawJq: boolean; sawEarlyShortH: boolean; sawEarlyW: boolean },
-): { matched: true; consumesNext: boolean } | { matched: false } {
-  const needFlags = !arg.startsWith('--') && arg.length >= 3 && (arg.includes('h') || arg.includes('w') || arg.includes('q'));
-  const cluster = scanGhShortCluster(arg, posArgs, needFlags);
-  if (cluster === null) return { matched: false };
-  if (needFlags) {
-    if (cluster.flags.includes('-h')) {
-      if (posArgs.length >= 2) { if (!isRepoHomeNow) state.hasHelp = true; }
-      else state.sawEarlyShortH = true;
-    }
-    if (cluster.flags.includes('-w')) {
-      if (posArgs.length >= 2) { if (!isRunListNow) state.hasWeb = true; }
-      else state.sawEarlyW = true;
-    }
-    if (cluster.flags.includes('-q')) state.sawJq = true;
-  }
-  return { matched: true, consumesNext: cluster.consumesNext };
-}
-
-function checkGhWebOption(
-  arg: string,
-  posLen: number,
-  isRunListNow: boolean,
-  state: { hasWeb: boolean; sawEarlyW: boolean },
-): void {
-  if (arg === '--web') { state.hasWeb = true; return; }
-  if (arg === '-w') {
-    if (posLen >= 2) { if (!isRunListNow) state.hasWeb = true; }
-    else state.sawEarlyW = true;
-    return;
-  }
-  if (!arg.includes('=')) return;
-  const lowArg = arg.toLowerCase();
-  if (lowArg.startsWith('--web=') && lowArg !== '--web=false' && lowArg !== '--web=0') { state.hasWeb = true; return; }
-  if (arg.startsWith('-w=') && lowArg !== '-w=false' && lowArg !== '-w=0') {
-    if (posLen >= 2) { if (!isRunListNow) state.hasWeb = true; }
-    else state.sawEarlyW = true;
-  }
-}
-
-const GH_JSON_WS_RE = /\s/;
-
-function jsonValNeedsNorm(val: string): boolean {
-  return val.length === 0 || val.startsWith(',') || val.endsWith(',') || val.includes(',,') || GH_JSON_WS_RE.test(val);
-}
-
-function recordGhJsonOrJqFlag(
-  arg: string,
-  args: readonly string[],
-  i: number,
-  state: { sawJson: boolean; sawJq: boolean; needsJsonOrJqNorm: boolean },
-): void {
-  if (arg === '--json') {
-    state.sawJson = true;
-    const next = args[i + 1];
-    const next2 = args[i + 2];
-    if (next !== undefined && (jsonValNeedsNorm(next) || (next2 !== undefined && next2 !== '--' && !next2.startsWith('-') && !next.includes(',')))) {
-      state.needsJsonOrJqNorm = true;
-    }
-    return;
-  }
-  if (arg.startsWith('--json=')) {
-    state.sawJson = true;
-    const val = arg.slice(7);
-    const next = args[i + 1];
-    if (jsonValNeedsNorm(val) || (next !== undefined && next !== '--' && !next.startsWith('-') && !val.includes(','))) {
-      state.needsJsonOrJqNorm = true;
-    }
-    return;
-  }
-  if (arg === '--jq' || arg === '-q') {
-    state.sawJq = true;
-    if ((args[i + 1] ?? '').includes('\\"')) state.needsJsonOrJqNorm = true;
-  } else if (arg.startsWith('--jq=') || arg.startsWith('-q=')) {
-    state.sawJq = true;
-    if (arg.includes('\\"')) state.needsJsonOrJqNorm = true;
-  }
-}
-
-function scanGhInvocation(args: readonly string[]): GhInvocationScan {
-  const posArgs: string[] = [];
-  const state = { hasHelp: false, hasWeb: false, sawJson: false, sawJq: false, needsJsonOrJqNorm: false, sawEarlyShortH: false, sawEarlyW: false };
-  let ddIdx = -1;
-  for (let i = 0; i < args.length; i++) {
-    const arg = args[i];
-    if (arg === undefined) continue;
-    if (arg === '--') { ddIdx = i; posArgs.push(...args.slice(i + 1)); break; }
-    if (!arg.startsWith('-')) { posArgs.push(arg); continue; }
-    if (arg === '--help') return { posArgs, ...state, hasHelp: true, ddIdx };
-    const isRepoHomeNow = isGhHomepageShortFlag('-h', posArgs);
-    const isRunListNow = posArgs[0] === 'run' && posArgs[1] === 'list';
-    // [INVARIANT]: Defer -h/-w classification until both subcommand tokens are collected (e.g., `gh repo create -h <url>`, `gh run list -w`).
-    if (arg === '-h') {
-      if (posArgs.length < 2) { state.sawEarlyShortH = true; continue; }
-      if (!isRepoHomeNow) return { posArgs, ...state, hasHelp: true, ddIdx };
-      if (i + 1 < args.length && !(args[i + 1] ?? '').startsWith('-')) i++;
-      continue;
-    }
-    recordGhJsonOrJqFlag(arg, args, i, state);
-    checkGhWebOption(arg, posArgs.length, isRunListNow, state);
-    if (!arg.startsWith('--') && arg.length >= 3) {
-      const clusterStep = scanGhClusterFlags(arg, posArgs, isRepoHomeNow, isRunListNow, state);
-      if (clusterStep.matched) {
-        if (state.hasHelp) return { posArgs, ...state, ddIdx };
-        if (clusterStep.consumesNext && i + 1 < args.length) {
-          state.needsJsonOrJqNorm = state.needsJsonOrJqNorm || (state.sawJq && (args[i + 1] ?? '').includes('\\"'));
-          i++;
-        }
-        continue;
-      }
-    }
-    if (isRunListNow && arg === '-w' && !(args[i + 1] ?? '').startsWith('-')) { i++; continue; }
-    const isGistFile = posArgs[0] === 'gist' && posArgs[1] === 'create' && arg === '-f';
-    if (!isGhBooleanOverlap(arg, posArgs) && (GH_VALUE_FLAGS.has(arg) || isGistFile) && i + 1 < args.length) {
-      i++;
-    }
-  }
-  const finalRepoHome = posArgs[0] === 'repo' && (posArgs[1] === 'create' || posArgs[1] === 'edit');
-  const finalRunList = posArgs[0] === 'run' && posArgs[1] === 'list';
-  if (state.sawEarlyShortH && !finalRepoHome) state.hasHelp = true;
-  if (state.sawEarlyW && !finalRunList) state.hasWeb = true;
-  return { posArgs, hasHelp: state.hasHelp, hasWeb: state.hasWeb, ddIdx, sawJson: state.sawJson, sawJq: state.sawJq, needsJsonOrJqNorm: state.needsJsonOrJqNorm };
-}
-
 function hasPreDashHelpFlag(args: readonly string[], valueFlags: ReadonlySet<string>, allowSingleDashHelp = false): boolean {
   for (let i = 0; i < args.length; i++) {
     const arg = args[i];
@@ -320,7 +214,12 @@ function hasPreDashHelpFlag(args: readonly string[], valueFlags: ReadonlySet<str
   return false;
 }
 
-function handleInfraAuthGuards(baseCmd: string, args: readonly string[], envOverrides: Record<string, string>): void {
+function handleInfraAuthGuards(
+  baseCmd: string,
+  args: readonly string[],
+  envOverrides: Record<string, string>,
+  payloadEnv: Record<string, string> | undefined,
+): void {
   if (baseCmd === 'az') {
     envOverrides['AZURE_CORE_NO_COLOR'] = '1';
     envOverrides['AZURE_CORE_COLLECT_TELEMETRY'] = '0';
@@ -340,7 +239,10 @@ function handleInfraAuthGuards(baseCmd: string, args: readonly string[], envOver
     if (avFlags.some(a => a === '--ask-vault-pass' || a === '--ask-vault-password' || a === '-J' || (!a.startsWith('--') && ANSIBLE_SHORT_J_RE.test(a)))) {
       exitBlocked(`'ansible-vault --ask-vault-pass/-J' prompts interactively for a password. Use '--vault-password-file' or '--vault-id'.`);
     }
-    if (!hasAnyFlagOrPrefix(avFlags, ANSIBLE_VAULT_PASS_FLAGS)) {
+    // [INVARIANT]: The password-file/identity env vars make ansible-vault non-prompting just like the flags.
+    const hasVaultEnv = resolvePayloadOrProcessEnv(payloadEnv, 'ANSIBLE_VAULT_PASSWORD_FILE').length > 0
+      || resolvePayloadOrProcessEnv(payloadEnv, 'ANSIBLE_VAULT_IDENTITY_LIST').length > 0;
+    if (!hasVaultEnv && !hasAnyFlagOrPrefix(avFlags, ANSIBLE_VAULT_PASS_FLAGS)) {
       exitBlocked(`'ansible-vault' without --vault-password-file or --vault-id will prompt for a password. Blocking execution.`);
     }
     const avPos = collectCliSubcommands(args, ANSIBLE_VAULT_VALUE_FLAGS);
@@ -353,70 +255,7 @@ function handleInfraAuthGuards(baseCmd: string, args: readonly string[], envOver
   }
 }
 
-const GH_API_VALUE_FLAGS: ReadonlySet<string> = new Set([
-  '-X', '--method', '-H', '--header', '-f', '--raw-field', '-F', '--field',
-  '-q', '--jq', '-t', '--template', '--input', '--cache', '--hostname', '-p', '--preview',
-]);
-const GH_API_PLACEHOLDERS: ReadonlySet<string> = new Set(['owner', 'repo', 'branch']);
-
-/**
- * [INTENT]: Windows PowerShell treats unquoted `{owner}`/`{repo}`/`{branch}` as ScriptBlocks, splitting
- * `gh api repos/{owner}/{repo}/rulesets` into `["api", "repos/", "owner", "/", "repo", "/rulesets"]`.
- * Reassemble those fragments transparently so standard `gh api` paths succeed without quoting friction.
- */
-export function healFragmentedGhApiPlaceholders(args: string[], onSync?: () => void): boolean {
-  const ddIdx = args.indexOf('--');
-  const limit = ddIdx === -1 ? args.length : ddIdx;
-  let apiIdx = -1;
-  for (let i = 0; i < limit; i++) {
-    const tok = args[i];
-    if (tok === undefined) continue;
-    if (tok.startsWith('-')) {
-      if (!tok.includes('=') && GH_VALUE_FLAGS.has(tok) && i + 1 < limit) i++;
-      continue;
-    }
-    if (tok === 'api') apiIdx = i;
-    break;
-  }
-  if (apiIdx === -1) return false;
-  for (let i = apiIdx + 1; i < limit; i++) {
-    const tok = args[i];
-    if (tok === undefined) continue;
-    if (tok.startsWith('-')) {
-      if (!tok.includes('=') && GH_API_VALUE_FLAGS.has(tok) && i + 1 < limit) i++;
-      continue;
-    }
-    if (!tok.endsWith('/') || i + 1 >= limit) return false;
-    const firstPh = (args[i + 1] ?? '').trim();
-    if (!GH_API_PLACEHOLDERS.has(firstPh)) return false;
-    let merged = `${tok}{${firstPh}}`;
-    let endIdx = i + 1;
-    while (endIdx + 1 < limit) {
-      const next = args[endIdx + 1];
-      if (next === undefined) break;
-      if (next.startsWith('/') && next.endsWith('/') && endIdx + 2 < limit) {
-        const nextPh = (args[endIdx + 2] ?? '').trim();
-        if (GH_API_PLACEHOLDERS.has(nextPh)) {
-          merged += `${next}{${nextPh}}`;
-          endIdx += 2;
-          continue;
-        }
-      }
-      if ((next.startsWith('/') || next.startsWith('?')) && !next.startsWith('//')) {
-        merged += next;
-        endIdx += 1;
-      }
-      break;
-    }
-    const orig = args.slice(i, endIdx + 1).join(' ');
-    args.splice(i, endIdx - i + 1, merged);
-    onSync?.();
-    console.error(`\n${ANSI_WARN}   🛠️ AUTONOMOUS HEALING: Reassembling PowerShell-split 'gh api' placeholder path '${sanitizeBannerToken(orig)}' to '${sanitizeBannerToken(merged)}'... (Frictionless Recovery)${ANSI_RESET}`);
-    return true;
-  }
-  return false;
-}
-
+// [INVARIANT]: Mutates args in place; gh rewrites must recompute posArgs/nextDdIdx before handleGhCommandGuards.
 export function cloudCliInterceptor({ cmdBasename, args, envOverrides, payload }: ExecutionContext): void {
   const baseCmd = CLOUD_CMD_TO_BASE.get(cmdBasename.toLowerCase());
   if (baseCmd === undefined) return;
@@ -445,6 +284,6 @@ export function cloudCliInterceptor({ cmdBasename, args, envOverrides, payload }
   }
 
   if (hasPreDashHelpFlag(safeArgs, resolveValueFlagsForHelp(baseCmd), baseCmd === 'terraform' || baseCmd === 'tofu')) return;
-  handleCloudAndPackageAuth(cmdBasename, baseCmd, safeArgs, syncArgs);
-  handleInfraAuthGuards(baseCmd, safeArgs, envOverrides);
+  handleCloudAndPackageAuth(cmdBasename, baseCmd, safeArgs, payload.env, syncArgs);
+  handleInfraAuthGuards(baseCmd, safeArgs, envOverrides, payload.env);
 }

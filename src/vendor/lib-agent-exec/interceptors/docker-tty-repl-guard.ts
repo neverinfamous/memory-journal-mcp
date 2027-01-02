@@ -65,12 +65,14 @@ function stripLeadingDockerTtyShortFlags(arg: string, hasStdin: boolean): string
   return stripped ? prefix : null;
 }
 
+// [SIDE-EFFECT]: Mutates `args` in place, invokes `onSync`, logs healing warnings, and strips `-i`/`--interactive` only when `hasStdin` is false.
 export function stripDockerTtyFlags(
   args: string[],
   hasStdin: boolean,
   onSync?: () => void,
   runExecIdx?: number,
 ): void {
+  if (runExecIdx !== undefined && runExecIdx < 0) return;
   let seenRunOrExec = runExecIdx !== undefined;
   let expectFlagValue = false;
   let newArgs: string[] | null = null;
@@ -136,6 +138,7 @@ export function stripDockerTtyFlags(
   }
 }
 
+// [INVARIANT]: Honors `--entrypoint` precedence over positional container command arguments.
 export function extractDockerRunExecCommand(args: readonly string[], runExecIdx?: number): { containerCmd: string; containerCmdArgs: string[] } | null {
   if (runExecIdx !== undefined && runExecIdx < 0) return null;
   let foundRunExec = runExecIdx !== undefined;
@@ -156,7 +159,7 @@ export function extractDockerRunExecCommand(args: readonly string[], runExecIdx?
     }
     if (expectingEntrypointVal) {
       expectingEntrypointVal = false;
-      if (arg.trim().length > 0) capturedEntrypoint = arg;
+      capturedEntrypoint = arg.trim().length > 0 ? arg : null;
       continue;
     }
     if (skipNextValue) { skipNextValue = false; continue; }
@@ -170,7 +173,7 @@ export function extractDockerRunExecCommand(args: readonly string[], runExecIdx?
         expectingEntrypointVal = true;
       } else if (arg.startsWith('--entrypoint=')) {
         const val = arg.slice('--entrypoint='.length);
-        if (val.trim().length > 0) capturedEntrypoint = val;
+        capturedEntrypoint = val.trim().length > 0 ? val : null;
       } else if (DOCKER_VALUE_FLAG_SET.has(arg) || (arg.startsWith('--') && arg.includes('='))) {
         if (!arg.includes('=')) skipNextValue = true;
       } else if (absorbsNextDockerShortValue(arg)) {
@@ -205,6 +208,7 @@ function hasComposeNoTtyBeforeService(args: readonly string[], targetIdx: number
   return false;
 }
 
+// [SIDE-EFFECT]: Strips TTY/`-i` flags in place, injects compose `-T`, and exits on blocked interactive REPL commands.
 export function guardDockerTtyAndRepl(
   ctx: ExecutionContext,
   isComposeExec: boolean,

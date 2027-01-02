@@ -1,9 +1,13 @@
 // @ts-nocheck
 import path from 'node:path';
-import type { ExecPayload } from '../schema.js';
+import { findPosixShellCAndBody } from '../argv/shell-cli-parsers.js';
+import { WSL_SESSION_VALUE_FLAG_SET, isPwshCommandFlag, isPwshEncodedCommandFlag, isPwshFileFlag, isPwshInlineStopFlag, normalizePwshFlagToken, shouldSkipPwshValueOperand } from '../argv/tool-specs.js';
 import { getPositionalArgs } from '../command-utils.js';
 import { parseCmdExeSwitchArg } from '../path-convert.js';
+import type { ExecPayload } from '../schema.js';
 import type { ExecutionContext } from './types.js';
+
+export { findPosixShellCAndBody, isPwshCommandFlag, isPwshEncodedCommandFlag, isPwshFileFlag, isPwshInlineStopFlag };
 
 export const EXACT_SHELL_CHARS: readonly string[] = ['|', '>', '<', '&&', '||', ';'];
 export const EXACT_SHELL_CHAR_SET: ReadonlySet<string> = new Set(EXACT_SHELL_CHARS);
@@ -26,7 +30,7 @@ export const SHELL_NAME_SET: ReadonlySet<string> = new Set(SHELL_NAMES);
 export const INLINE_FLAGS: readonly string[] = [
   '-c', '-command', '--command', '/c', '/r', '-ec', '-encodedcommand', '-en', '-e', '--eval', '--exec', '-execute', '--execute',
 ];
-const INLINE_PWSH_VERSION_VAL_RE = /^\d+(?:\.\d+)*$/;
+export const INLINE_PWSH_VERSION_VAL_RE = /^\d+(?:\.\d+)*$/;
 
 export const INLINE_FLAG_SET: ReadonlySet<string> = new Set(INLINE_FLAGS);
 
@@ -57,6 +61,7 @@ export interface SystemCommandDerived {
   cmd: string;
   originalCmd: string;
   grepValidated?: boolean;
+  invalidatePositionalArgs(): void;
 }
 
 export interface InlineCommand {
@@ -88,20 +93,20 @@ export function buildSystemCommandContext(ctx: ExecutionContext): SystemCommandD
   const cmd = cmdBasename.toLowerCase();
   const isCommand = payload.type === 'command';
   const payloadCmdTrim = 'command' in payload && typeof payload.command === 'string' ? payload.command.trim() : '';
-  const hasSpace = payloadCmdTrim.includes(' ');
+  const hasSpace = FIRST_WS_RE.test(payloadCmdTrim);
   const isIntactExecutablePath = hasSpace
     && !payloadCmdTrim.toLowerCase().startsWith(`${cmd} `)
     && path.posix.basename(payloadCmdTrim.replace(/\\/g, '/')).toLowerCase() === cmd;
   const rawCmdStr = hasSpace && !isIntactExecutablePath
     ? payloadCmdTrim
     : cmdBasename.trim();
-  const embeddedArgs = !isIntactExecutablePath && rawCmdStr.includes(' ') ? rawCmdStr.split(/\s+/).slice(1) : [];
-  const combinedArgs = embeddedArgs.length === 0 ? args : [...embeddedArgs, ...args];
+  const embeddedArgs = !isIntactExecutablePath && FIRST_WS_RE.test(rawCmdStr) ? rawCmdStr.split(/\s+/).slice(1) : [];
   const hasStdin = payload.stdin !== undefined && payload.stdin.length > 0;
   const originalCmd = isIntactExecutablePath
     ? cmd
     : (!hasSpace && payloadCmdTrim.toLowerCase() === cmd ? cmd : resolveOriginalCmd(payload, cmd));
-  let cachedArgsRef = combinedArgs;
+  let cachedRawArgsRef = args;
+  let cachedEmbeddedLen = embeddedArgs.length;
   let cachedCmdRef = cmdBasename;
   let cachedPosArgs: string[] | undefined;
   const derived: SystemCommandDerived = {
@@ -110,19 +115,28 @@ export function buildSystemCommandContext(ctx: ExecutionContext): SystemCommandD
     args,
     isCommand,
     embeddedArgs,
+    // [INVARIANT]: Cache invalidation checks `derived.args` by reference identity, so in-place `args` mutations must call `invalidatePositionalArgs()`.
     get positionalArgs(): string[] {
-      const activeCombined = derived.embeddedArgs.length === 0
-        ? derived.args
-        : (derived.args === args ? combinedArgs : [...derived.embeddedArgs, ...derived.args]);
-      if (cachedPosArgs === undefined || cachedArgsRef !== activeCombined || cachedCmdRef !== derived.cmdBasename) {
-        cachedArgsRef = activeCombined;
+      const embLen = derived.embeddedArgs.length;
+      if (cachedPosArgs === undefined || cachedRawArgsRef !== derived.args || cachedEmbeddedLen !== embLen || cachedCmdRef !== derived.cmdBasename) {
+        cachedRawArgsRef = derived.args;
+        cachedEmbeddedLen = embLen;
         cachedCmdRef = derived.cmdBasename;
+        const activeCombined = embLen === 0
+          ? derived.args
+          : [...derived.embeddedArgs, ...derived.args];
         cachedPosArgs = getPositionalArgs(derived.cmdBasename, activeCombined);
       }
       return cachedPosArgs;
     },
     set positionalArgs(val: string[]) {
+      cachedRawArgsRef = derived.args;
+      cachedEmbeddedLen = derived.embeddedArgs.length;
+      cachedCmdRef = derived.cmdBasename;
       cachedPosArgs = val;
+    },
+    invalidatePositionalArgs(): void {
+      cachedPosArgs = undefined;
     },
     hasStdin,
     cmd,
@@ -131,14 +145,7 @@ export function buildSystemCommandContext(ctx: ExecutionContext): SystemCommandD
   return derived;
 }
 
-import { isPwshCommandFlag, isPwshEncodedCommandFlag, isPwshFileFlag, isPwshInlineStopFlag, isPwshValueFlag, normalizePwshFlagToken } from '../argv/tool-specs.js';
-
-export { isPwshCommandFlag, isPwshEncodedCommandFlag, isPwshFileFlag, isPwshInlineStopFlag };
-
-import { findPosixShellCAndBody } from '../argv/shell-cli-parsers.js';
-export { findPosixShellCAndBody };
-
-const WSL_VALUE_FLAGS = new Set(['-d', '--distribution', '-u', '--user', '--cd', '--shell-type']);
+const WSL_VALUE_FLAGS = WSL_SESSION_VALUE_FLAG_SET;
 const POSIX_SHELL_NAMES = new Set(['bash', 'bash.exe', 'sh', 'sh.exe', 'zsh', 'zsh.exe', 'ash', 'ash.exe', 'dash', 'dash.exe']);
 const PWSH_SHELL_NAMES = new Set(['pwsh', 'pwsh.exe', 'powershell', 'powershell.exe']);
 
@@ -151,10 +158,7 @@ function resolvePosixInlineCommand(args: readonly string[]): InlineCommand {
   if (attachedBody !== undefined) {
     innerCmdStr = attachedBody;
   } else if (bodyIdx !== -1) {
-    for (let i = bodyIdx; i < args.length; i++) {
-      const a = args[i];
-      if (a !== undefined && a.length > 0) innerCmdStr = innerCmdStr.length === 0 ? a : `${innerCmdStr} ${a}`;
-    }
+    innerCmdStr = args[bodyIdx] ?? '';
   }
   return { hasInlineCmd: true, inlineFlag, innerCmdStr };
 }
@@ -180,7 +184,7 @@ export function resolveInlineCommand(args: readonly string[], cmdBasename = ''):
         if (colonIdx === -1 && INLINE_PWSH_VERSION_VAL_RE.test(nextTok)) i++;
         continue;
       }
-      if (colonIdx === -1 && isPwshValueFlag(pwshHead)) { i++; continue; }
+      if (shouldSkipPwshValueOperand(pwshHead, colonIdx !== -1, args[i + 1])) { i++; continue; }
       if (isPwshFileFlag(pwshHead)) break;
       if (isPwshInlineStopFlag(pwshHead)) { inlineIdx = i; break; }
       if (!normLow.startsWith('-')) break;

@@ -1,6 +1,7 @@
 // @ts-nocheck
 import fs from 'node:fs';
 import path from 'node:path';
+import { sanitizeBannerToken } from './ansi.js';
 import { hasUnsafeWin32PathSyntax } from './path-safety.js';
 
 export type FragmentKind =
@@ -31,7 +32,7 @@ export const REGEX_SINGLE_CHAR_ESCAPES: ReadonlySet<string> = new Set([
 ]);
 
 const ROOT_REL_WIN_PATH_RE = /^\\[a-zA-Z0-9_-]+[\\/]/;
-const STRIPPED_PATH_ESC_RE = /\\(?:[.*+?^${}()|[\]\\"'`~<>:;!@#%&=,\-_/wWdDsSbB0-9])/g;
+const STRIPPED_PATH_ESC_RE = /\\(?:[.*+?^${}()|[\]\\"'`~<>:;!@#%&=,\-_/wWdDsSbBnrtfvxuAZzGKR0-9])/g;
 const PATH_QUOTE_META_RE = /[|<>"`']/;
 const DRIVE_SLASH_PREFIX_RE = /^[a-zA-Z]:\\/i;
 const REL_SLASH_PREFIX_RE = /^\.\.?\\/;
@@ -72,24 +73,35 @@ function isLeadingClosingQuoteCandidate(next: string): boolean {
  */
 function findInternalMultiQuoteSplit(next: string): FragmentBody | null {
   const limit = next.length - 2;
-  let sawEscParen = false;
-  let sawEscBracket = false;
-  let sawEscBrace = false;
-  for (let i = 1; i < limit; i++) {
+  let escParenDepth = 0;
+  let escBracketDepth = 0;
+  let escBraceDepth = 0;
+  for (let i = 0; i < limit; i++) {
     if (next.charCodeAt(i) !== 92) continue;
     const ch = next[i + 1];
     if (ch === undefined) break;
     if (ch === '\\') { i++; continue; }
-    if (ch === '(') { sawEscParen = true; continue; }
-    if (ch === '[') { sawEscBracket = true; continue; }
-    if (ch === '{') { sawEscBrace = true; continue; }
+    if (ch === '(') { escParenDepth++; i++; continue; }
+    if (ch === '[') { escBracketDepth++; i++; continue; }
+    if (ch === '{') { escBraceDepth++; i++; continue; }
+    if (i === 0) { i++; continue; }
     const after = next[i + 2];
     const isDirectDelim = ch === '|' || ch === ',' || ch === ';' || ch === ' ' || ch === '\t';
     const isColonDelim = ch === ':' && (after === ' ' || after === '\t' || after === '\\');
+    const isPairedClose = (ch === ')' && escParenDepth > 0)
+      || (ch === ']' && escBracketDepth > 0)
+      || (ch === '}' && escBraceDepth > 0);
+    if (isPairedClose) {
+      if (ch === ')') escParenDepth--;
+      else if (ch === ']') escBracketDepth--;
+      else escBraceDepth--;
+      i++;
+      continue;
+    }
     const isUnpairedCloseDelim = (
-      (ch === ')' && !sawEscParen)
-      || (ch === ']' && !sawEscBracket)
-      || (ch === '}' && !sawEscBrace)
+      (ch === ')' && escParenDepth === 0)
+      || (ch === ']' && escBracketDepth === 0)
+      || (ch === '}' && escBraceDepth === 0)
     ) && after !== undefined && MULTI_QUOTE_POST_CLOSE_DELIMS.has(after);
     if (isDirectDelim || isColonDelim || isUnpairedCloseDelim) {
       return { matchedType: 'multi-quote', internalWord: next.slice(0, i), internalRest: next.slice(i + 1) };
@@ -186,7 +198,7 @@ export function isPathWithTrailingSlash(s: string, getBaseCwd: () => string | nu
     } catch (err: unknown) {
       const code = err !== null && typeof err === 'object' && 'code' in err ? err.code : undefined;
       if (code !== 'ENOENT' && code !== 'ENOTDIR' && code !== 'ENAMETOOLONG' && code !== 'EINVAL' && code !== 'EACCES') {
-        console.error(`⚠️ Quote healer path probe error: ${err instanceof Error ? err.message : String(err)}`);
+        console.error(`⚠️ Quote healer path probe error: ${sanitizeBannerToken(err instanceof Error ? err.message : String(err))}`);
       }
     }
   }
@@ -203,8 +215,18 @@ function findInternalCloseSplit(next: string): FragmentBody | null {
   let escParenDepth = 0;
   let escBracketDepth = 0;
   let escBraceDepth = 0;
+  let charClassStart = -1;
   for (let i = 0; i < next.length - 1; i++) {
-    if (next.charCodeAt(i) !== 92) continue;
+    const code = next.charCodeAt(i);
+    if (code !== 92) {
+      if (charClassStart === -1 && code === 91) {
+        charClassStart = i;
+      } else if (charClassStart !== -1 && code === 93) {
+        const isLeadingClose = i === charClassStart + 1 || (i === charClassStart + 2 && next.charCodeAt(charClassStart + 1) === 94);
+        if (!isLeadingClose) charClassStart = -1;
+      }
+      continue;
+    }
     const c1 = next[i + 1];
     if (c1 === undefined) break;
     if (i === 0) {
@@ -216,7 +238,7 @@ function findInternalCloseSplit(next: string): FragmentBody | null {
     }
     if (c1 === '\\') {
       const c2 = next[i + 2];
-      if (c2 !== undefined && LEADING_QUOTE_ESC_CLOSE_CHARS.has(c2)) {
+      if (c2 !== undefined && LEADING_QUOTE_ESC_CLOSE_CHARS.has(c2) && !(charClassStart !== -1 && c2 === ']')) {
         return { matchedType: 'internal-close', internalWord: next.slice(0, i), internalRest: next.slice(i + 1) };
       }
       i++;
@@ -303,6 +325,7 @@ function matchNextFragment(
       if (next.length === 3 && next.charCodeAt(2) === 92) {
         const imm = currentArgs[j + 1];
         hasFollowing = imm !== undefined && (imm === '\\' || (isLeadingClosingQuoteCandidate(imm) && !endsWithUnescapedBackslash(imm)));
+      // [INVARIANT]: Once trailing lookahead misses, only re-arm immediately before a `-`-prefixed flag token (O(N) bound).
       } else if (!lookaheadState.exhausted || currentArgs[j + 1]?.startsWith('-') === true) {
         hasFollowing = findFragmentEnd(currentArgs, j, checkIsPath, false) !== null;
         if (!hasFollowing) lookaheadState.exhausted = true;

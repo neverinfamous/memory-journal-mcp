@@ -1,5 +1,6 @@
 // @ts-nocheck
 import { ANSI_RESET, ANSI_WARN } from '../ansi.js';
+import { exitBlockedInterceptor } from './utils.js';
 
 const DANGEROUS_CORE_CONFIG_NAMES: ReadonlySet<string> = new Set([
   'hookspath', 'fsmonitor', 'sshcommand', 'gitproxy',
@@ -31,7 +32,7 @@ export function findConfigEqualsIndex(val: string): number {
   return -1;
 }
 
-function isDangerousGitConfigKey(rawKey: string): boolean {
+export function isDangerousGitConfigKey(rawKey: string): boolean {
   if (rawKey.includes('\0') || rawKey.includes('\r') || rawKey.includes('\n')) return true;
   const firstDot = rawKey.indexOf('.');
   const lastDot = rawKey.lastIndexOf('.');
@@ -45,7 +46,8 @@ function isDangerousGitConfigKey(rawKey: string): boolean {
   if (section === 'sequence') return name === 'editor';
   if (section === 'credential') return name === 'helper';
   if (section === 'gpg') return name === 'program' || name === 'defaultkeycommand';
-  if (section === 'sendemail') return name === 'sendmailcmd';
+  if (section === 'init') return name === 'templatedir';
+  if (section === 'sendemail') return name === 'sendmailcmd' || name === 'tocmd' || name === 'cccmd' || name === 'headercmd' || name === 'smtpserver';
   if (section === 'difftool' || section === 'mergetool' || section === 'browser' || section === 'man') return name === 'cmd' || name === 'path';
   if (section === 'web') return name === 'browser';
   if (section === 'tar' && hasSub) return name === 'command';
@@ -65,11 +67,11 @@ function blockIfDangerousGitConfigKey(rawKey: string): void {
   if (!isDangerousGitConfigKey(rawKey)) return;
   const safeLabel = sanitizeGitDiagLabel(rawKey);
   console.error(`\n${ANSI_WARN}   🛠️ AUTONOMOUS HEALING: Blocked unsafe inline git config '-c ${safeLabel}' (cannot override aliases, hooks, fsmonitor, sshCommand, or credential helpers).${ANSI_RESET}`);
-  process.exit(1);
+  exitBlockedInterceptor(1);
 }
 
 /**
- * [INTENT]: Return true only for benign top-level `-c core.pager=cat` or `-c core.pager=` overrides
+ * [INTENT]: Return true only for benign `-c core.pager=cat|''` or `-c pager.<cmd>=false|cat|''` overrides
  * so non-interactive paging attempts heal cleanly while arbitrary pager commands remain hard-blocked.
  */
 export function isBenignNoPagerConfigVal(configVal: string): boolean {
@@ -81,13 +83,30 @@ export function isBenignNoPagerConfigVal(configVal: string): boolean {
   const firstDot = rawKey.indexOf('.');
   const lastDot = rawKey.lastIndexOf('.');
   if (firstDot <= 0 || firstDot !== lastDot || lastDot === rawKey.length - 1) return false;
-  if (rawKey.slice(0, firstDot).trim().toLowerCase() !== 'core') return false;
-  if (rawKey.slice(lastDot + 1).trim().toLowerCase() !== 'pager') return false;
+  const section = rawKey.slice(0, firstDot).trim().toLowerCase();
+  const keyName = rawKey.slice(lastDot + 1).trim().toLowerCase();
+  const isCorePager = section === 'core' && keyName === 'pager';
+  // [INVARIANT]: `pager.<cmd>=false|cat|` only disables or neutralizes paging; any other value is still an arbitrary pager command and stays blocked.
+  const isPerCmdPager = section === 'pager' && keyName.length > 0;
+  if (!isCorePager && !isPerCmdPager) return false;
   const rawVal = stripWrappingQuotes(strippedVal.slice(firstEqIdx + 1).trim()).toLowerCase();
-  return rawVal === '' || rawVal === 'cat';
+  return rawVal === '' || rawVal === 'cat' || (isPerCmdPager && rawVal === 'false');
+}
+
+/**
+ * [INTENT]: Return true only for exact, unquoted, case-insensitive `core.fsmonitor=false`
+ * or `core.fsmonitor=` config pairs (no surrounding or internal whitespace) that disable fsmonitor hooks.
+ */
+export function isBenignDisableFsmonitorConfigVal(configVal: string): boolean {
+  const len = configVal.length;
+  if (len !== 15 && len !== 20) return false;
+  const lower = configVal.toLowerCase();
+  return lower === 'core.fsmonitor=false' || lower === 'core.fsmonitor=';
 }
 
 export function assertValidGitConfigVal(configVal: string, fromConfigEnv = false): void {
+  // [INVARIANT]: Exempt only direct `-c` overrides; `--config-env=core.fsmonitor=false` reads env var `false` rather than a literal boolean.
+  if (!fromConfigEnv && isBenignDisableFsmonitorConfigVal(configVal)) return;
   const strippedVal = stripWrappingQuotes(configVal);
   const firstEqIdx = strippedVal.indexOf('=');
   const firstKey = stripWrappingQuotes((firstEqIdx === -1 ? strippedVal : strippedVal.slice(0, firstEqIdx)).trim());

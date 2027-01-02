@@ -5,13 +5,12 @@ import { fileURLToPath } from 'node:url';
 import { hasUnsafeWin32PathSyntax } from './path-safety.js';
 import { redactPayloadForLog, redactTelemetryText, sanitizeLoggedIssuePayload } from './redaction.js';
 import { resolveRepoTag, sanitizeCommandTag, sanitizeTagValue } from './telemetry-datadog.js';
+import { normalizeTraceId } from './telemetry-otlp.js';
 
 const THIS_FILENAME = fileURLToPath(import.meta.url);
 const THIS_PARENT_DIR = path.resolve(path.dirname(THIS_FILENAME), '..');
 const THIS_AGENTS_DIR = path.resolve(THIS_PARENT_DIR, '..');
 const MAX_ISSUES_LOG_BYTES = 10 * 1024 * 1024;
-const VALID_TRACE_ID_RE = /^(?:[0-9a-f]{16}|[0-9a-f]{32})$/i;
-const ALL_ZERO_TRACE_ID_RE = /^0+$/;
 
 function isTestOrSilentMode(): boolean {
   return (
@@ -30,7 +29,7 @@ function resolveValidatedLogFilePath(rawEnvPath: string | undefined): string | n
   if (pStat === undefined && path.basename(parent) === 'logs') {
     const grand = fs.lstatSync(path.dirname(parent), { throwIfNoEntry: false });
     if (grand !== undefined && !grand.isSymbolicLink() && grand.isDirectory()) {
-      fs.mkdirSync(parent, { recursive: true });
+      fs.mkdirSync(parent, { recursive: true, mode: 0o700 });
       pStat = fs.lstatSync(parent, { throwIfNoEntry: false });
     }
   }
@@ -45,7 +44,7 @@ function resolveIssuesFilePath(): string | null {
   const targetDir = path.basename(THIS_AGENTS_DIR) === '.agents' ? THIS_AGENTS_DIR : path.join(THIS_PARENT_DIR, 'logs');
   let dirStat = fs.lstatSync(targetDir, { throwIfNoEntry: false });
   if (dirStat === undefined && path.basename(targetDir) === 'logs') {
-    fs.mkdirSync(targetDir, { recursive: true });
+    fs.mkdirSync(targetDir, { recursive: true, mode: 0o700 });
     dirStat = fs.lstatSync(targetDir, { throwIfNoEntry: false });
   }
   return dirStat !== undefined && !dirStat.isSymbolicLink() && dirStat.isDirectory()
@@ -84,7 +83,7 @@ function appendJsonlWithRotation(filePath: string, entry: string): void {
   let fd = openAppendNoFollow(filePath);
   try {
     const fst = fs.fstatSync(fd);
-    if (!fst.isFile()) return;
+    if (!fst.isFile() || (fileStat !== undefined && (fst.dev !== fileStat.dev || fst.ino !== fileStat.ino))) return;
     if (fst.size > MAX_ISSUES_LOG_BYTES) {
       fs.closeSync(fd);
       fd = -1;
@@ -92,7 +91,8 @@ function appendJsonlWithRotation(filePath: string, entry: string): void {
       const postRotStat = fs.lstatSync(filePath, { throwIfNoEntry: false });
       if (postRotStat !== undefined && (postRotStat.isSymbolicLink() || !postRotStat.isFile())) return;
       fd = openAppendNoFollow(filePath);
-      if (!fs.fstatSync(fd).isFile()) return;
+      const postFst = fs.fstatSync(fd);
+      if (!postFst.isFile() || (postRotStat !== undefined && (postFst.dev !== postRotStat.dev || postFst.ino !== postRotStat.ino))) return;
     }
     fs.writeSync(fd, entry, undefined, 'utf8');
   } finally {
@@ -117,7 +117,7 @@ function deriveIssueLabels(
   const rawRepo = typeof extra?.['repo'] === 'string' ? extra['repo'] : undefined;
   const repo = rawRepo !== undefined
     ? sanitizeTagValue(rawRepo, 'unknown')
-    : (rawCwd !== undefined ? resolveRepoTag(rawCwd) : 'unknown');
+    : resolveRepoTag(rawCwd ?? process.cwd());
 
   const rawType = getRecordString(payload, 'type') ?? 'unknown';
   const payloadCmd = getRecordString(payload, 'command');
@@ -141,10 +141,7 @@ function deriveIssueLabels(
     : (issueType === 'AUTONOMOUS_HEALING_TRIGGERED' || issueType === 'NORMALIZATION' ? issueType : undefined);
   const healingType = rawHealingType !== undefined ? sanitizeTagValue(rawHealingType, 'healed') : undefined;
 
-  const rawTraceId = typeof extra?.['trace_id'] === 'string' ? extra['trace_id'].trim() : '';
-  const traceId = rawTraceId.length > 0 && VALID_TRACE_ID_RE.test(rawTraceId) && !ALL_ZERO_TRACE_ID_RE.test(rawTraceId)
-    ? rawTraceId.toLowerCase()
-    : undefined;
+  const traceId = normalizeTraceId(typeof extra?.['trace_id'] === 'string' ? extra['trace_id'] : undefined);
   return {
     repo,
     command,

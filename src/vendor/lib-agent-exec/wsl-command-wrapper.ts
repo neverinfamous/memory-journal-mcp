@@ -13,10 +13,19 @@ import { BUILT_INS } from './utils.js';
 import { ANSI_RESET, ANSI_WARN, sanitizeBannerToken } from './ansi.js';
 import { hasUnsafeWin32PathSyntax } from './path-safety.js';
 import { isWslEnvCommand, sanitizeInnerWslEnvArgs } from './wsl-env-sanitizer.js';
+import { escapeWslRegexLineEndings } from './wsl-regex-wrapper.js';
+import {
+  SYSTEM_WRAPPER_CHAIN_SET,
+  isPwshCommandFlag,
+  isPwshEncodedCommandFlag,
+  isPwshFileFlag,
+  normalizePwshFlagToken,
+  shouldSkipPwshValueOperand,
+} from './argv/tool-specs.js';
+import { unwrapCommandWrapperChain } from './argv/wrapper-unwrapper.js';
 import {
   FLAGS_WITH_ARG_SET_BY_TOOL,
   convertToWslPath,
-  sanitizeWslRegex,
   findPatternExprIndex,
   inspectCombinedShortFlag,
   appendWslEnvArgs,
@@ -29,7 +38,6 @@ import type { ExecPayload } from './schema.js';
 
 export { collectArgJsonValueIndices, findWslShellInlineScriptIndex, stripRedundantArgQuotes };
 
-const GREP_BASENAMES = new Set(['grep', 'grep.exe']);
 const BUILT_INS_SET: ReadonlySet<string> = new Set(BUILT_INS);
 const SEARCH_BASENAMES = new Set(['grep', 'grep.exe', 'egrep', 'fgrep', 'rg', 'rg.exe']);
 const WSL_PATTERN_VALUE_FLAGS: Readonly<Record<string, ReadonlySet<string>>> = {
@@ -39,29 +47,47 @@ const WSL_PATTERN_VALUE_FLAGS: Readonly<Record<string, ReadonlySet<string>>> = {
   grep: new Set(['-e', '--regexp']),
   egrep: new Set(['-e', '--regexp']),
   fgrep: new Set(['-e', '--regexp']),
-  rg: new Set(['-e', '--regexp', '-r', '--replace', '--path-separator', '--context-separator', '--field-context-separator', '--field-match-separator']),
+  rg: new Set(['-e', '--regexp', '-r', '--replace', '--glob', '--iglob', '--path-separator', '--context-separator', '--field-context-separator', '--field-match-separator']),
   find: new Set(['-name', '-iname', '-path', '-ipath', '-wholename', '-iwholename', '-regex', '-iregex']),
 };
 const JQ_TWO_VALUE_EXEMPT_FLAGS = new Set(['--arg', '--argjson']);
 const JQ_ONE_VALUE_EXEMPT_FLAGS = new Set(['--rawfile', '--slurpfile', '--argfile']);
 
 const RG_PATTERN_SHORT_TAIL_CHARS: ReadonlySet<string> = new Set(['e', 'r', 'g']);
-const GREP_MATCHER_FLAGS: ReadonlySet<string> = new Set([
-  '-E', '--extended-regexp', '-G', '--basic-regexp', '-P', '--perl-regexp', '-F', '--fixed-strings',
-]);
-const GREP_SHORT_MATCHER_CLUSTER_RE = /^-[a-zA-DH-OQ-Z]*[EGPF][a-zA-Z]*$/;
 
 const EMPTY_INDEX_SET: ReadonlySet<number> = new Set();
 const WSL_PATTERN_FLAG_SET: ReadonlySet<string> = new Set(['-e', '--regexp', '--expression', '--source']);
 const PATTERN_FLAG_TOOL_SET: ReadonlySet<string> = new Set(['rg', 'grep', 'egrep', 'fgrep', 'sed', 'awk', 'gawk']);
+// [INVARIANT]: `wslpath` is itself a Windows<->WSL path translator; pre-converting its Windows path
+// operands to `/mnt/<drive>/...` causes `wslpath -u`/`-a` to emit doubled `/mnt/c/mnt/c/...` paths.
+const WSL_ALL_ARGS_PATH_EXEMPT_TOOLS: ReadonlySet<string> = new Set(['wslpath']);
+const WSLPATH_PREFILTER_RE = /wslpath/i;
+
+function findAllArgsPathExemptStart(baseNoExe: string, args: readonly string[]): number {
+  if (WSL_ALL_ARGS_PATH_EXEMPT_TOOLS.has(baseNoExe)) return 0;
+  if (!SYSTEM_WRAPPER_CHAIN_SET.has(baseNoExe) || args.length === 0) return -1;
+  let firstMatchIdx = -1;
+  for (let i = 0; i < args.length; i++) {
+    const a = args[i];
+    if (a !== undefined && WSLPATH_PREFILTER_RE.test(a)) { firstMatchIdx = i; break; }
+  }
+  if (firstMatchIdx === -1) return -1;
+  const unwrapped = unwrapCommandWrapperChain(baseNoExe, [...args], 'exec-only');
+  const innerBase = unwrapped.cmdBasename.replace(/\.exe$/, '');
+  if (!unwrapped.wasUnwrapped || !WSL_ALL_ARGS_PATH_EXEMPT_TOOLS.has(innerBase)) return -1;
+  const suffixStart = args.length - unwrapped.args.length;
+  if (suffixStart >= 0 && unwrapped.args.every((tok, idx) => args[suffixStart + idx] === tok)) {
+    return suffixStart;
+  }
+  return firstMatchIdx;
+}
 
 function hasAttachedPatternOrFileFlag(arg: string, isPatternFlagTool: boolean): boolean {
   if (isPatternFlagTool && ((arg.startsWith('-e') && arg.length > 2 && !arg.startsWith('--')) || arg.startsWith('--regexp=') || arg.startsWith('--expression=') || arg.startsWith('--source='))) return true;
   return (arg.startsWith('-f') && arg.length > 2 && !arg.startsWith('--')) || arg.startsWith('--file=') || arg.startsWith('--from-file=');
 }
 
-export function collectWslPathExemptIndices(cmd: string, args: readonly string[], precomputedPatternIdx?: number): ReadonlySet<number> {
-  const base = path.basename(cmd).toLowerCase().replace(/\.exe$/, '');
+function collectWslPathExemptIndicesCore(base: string, cmd: string, args: readonly string[], precomputedPatternIdx?: number): ReadonlySet<number> {
   const valueFlags = Object.hasOwn(WSL_PATTERN_VALUE_FLAGS, base) ? WSL_PATTERN_VALUE_FLAGS[base] : undefined;
   const isJq = base === 'jq' || base === 'yq';
   if (valueFlags === undefined && !isJq) {
@@ -82,6 +108,7 @@ export function collectWslPathExemptIndices(cmd: string, args: readonly string[]
         exempt ??= new Set();
         if (i + 1 < args.length) exempt.add(i + 1);
         if (JQ_TWO_VALUE_EXEMPT_FLAGS.has(a) && i + 2 < args.length) exempt.add(i + 2);
+        // [INVARIANT]: JQ_ONE_VALUE_EXEMPT_FLAGS still consumes two operands; exempt only operand 1 (var name), leaving operand 2 (file path) convertible.
         i += 2; continue;
       }
       if (inferPattern && hasAttachedPatternOrFileFlag(a, isPatternFlagTool)) { patternSuppliedByFlag = true; continue; }
@@ -101,130 +128,19 @@ export function collectWslPathExemptIndices(cmd: string, args: readonly string[]
   return exempt ?? EMPTY_INDEX_SET;
 }
 
-function hasOddTrailingBackslashes(pattern: string): boolean {
-  if (!pattern.endsWith('$')) return false;
-  let slashes = 0;
-  for (let i = pattern.length - 2; i >= 0 && pattern[i] === '\\'; i--) slashes += 1;
-  return slashes % 2 === 1;
-}
-
-interface SearchMatcherFlags {
-  hasFixedStrings: boolean;
-  hasBasicRegexp: boolean;
-  hasPcre2: boolean;
-  hasAnyExplicitGrepMatcher: boolean;
-}
-
-function scanSearchMatcherFlags(cmd: string, args: readonly string[]): SearchMatcherFlags {
+/**
+ * [INTENT]: Return arg indices exempt from Win-to-WSL path conversion (omitting `precomputedPatternIdx` enables positional pattern inference except for `find`).
+ */
+export function collectWslPathExemptIndices(cmd: string, args: readonly string[], precomputedPatternIdx?: number): ReadonlySet<number> {
   const base = path.basename(cmd).toLowerCase().replace(/\.exe$/, '');
-  const valueFlags = Object.hasOwn(FLAGS_WITH_ARG_SET_BY_TOOL, base) ? FLAGS_WITH_ARG_SET_BY_TOOL[base] : undefined;
-  let hasFixedStrings = false;
-  let hasBasicRegexp = false;
-  let hasPcre2 = false;
-  let hasAnyExplicitGrepMatcher = false;
-  for (let i = 0; i < args.length; i++) {
-    const a = args[i];
-    if (a === undefined || a === '--') break;
-    if (GREP_MATCHER_FLAGS.has(a)) hasAnyExplicitGrepMatcher = true;
-    if (a === '-F' || a === '--fixed-strings') hasFixedStrings = true;
-    else if (a === '-G' || a === '--basic-regexp') hasBasicRegexp = true;
-    else if (a === '-P' || a === '--pcre2' || a === '--perl-regexp') hasPcre2 = true;
-    const shortInfo = inspectCombinedShortFlag(base, a, valueFlags);
-    const head = shortInfo.shortPrefix;
-    if (head.length > 1 && GREP_SHORT_MATCHER_CLUSTER_RE.test(head)) {
-      hasAnyExplicitGrepMatcher = true;
-      if (head.includes('F')) hasFixedStrings = true;
-      if (head.includes('G')) hasBasicRegexp = true;
-      if (head.includes('P')) hasPcre2 = true;
-    }
-    if (shortInfo.takesSeparateValue) i++;
+  const allExemptStart = findAllArgsPathExemptStart(base, args);
+  if (allExemptStart !== -1) {
+    if (allExemptStart >= args.length) return EMPTY_INDEX_SET;
+    const allExempt = new Set<number>();
+    for (let i = allExemptStart; i < args.length; i++) allExempt.add(i);
+    return allExempt;
   }
-  return { hasFixedStrings, hasBasicRegexp, hasPcre2, hasAnyExplicitGrepMatcher };
-}
-
-function switchGrepMatcherToPcre2(cmd: string, args: string[]): boolean {
-  const base = path.basename(cmd).toLowerCase().replace(/\.exe$/, '');
-  const valueFlags = Object.hasOwn(FLAGS_WITH_ARG_SET_BY_TOOL, base) ? FLAGS_WITH_ARG_SET_BY_TOOL[base] : undefined;
-  let switched = false;
-  let hasPcre2 = false;
-  for (let i = 0; i < args.length; i++) {
-    const a = args[i];
-    if (a === undefined || a === '--') break;
-    const shortInfo = inspectCombinedShortFlag(base, a, valueFlags);
-    const head = shortInfo.shortPrefix;
-    if (a === '-P' || a === '--perl-regexp' || (head.length > 1 && GREP_SHORT_MATCHER_CLUSTER_RE.test(head) && head.includes('P'))) {
-      hasPcre2 = true;
-    } else if (a === '-E' || a === '--extended-regexp') {
-      args[i] = '-P';
-      switched = true;
-    } else if (head.length > 1 && GREP_SHORT_MATCHER_CLUSTER_RE.test(head) && head.includes('E')) {
-      args[i] = head.replaceAll('E', 'P') + a.slice(head.length);
-      switched = true;
-    }
-    if (shortInfo.takesSeparateValue) i++;
-  }
-  if (!switched && !hasPcre2) {
-    args.unshift('-P');
-    return true;
-  }
-  return false;
-}
-
-function escapeWslRegexLineEndings(localCmd: string, localArgs: string[], patternIdx: number): { cmd: string; args: string[]; mutated: boolean } {
-  const base = path.basename(localCmd).toLowerCase();
-  if (patternIdx === -1 || base === 'fgrep') return { cmd: localCmd, args: localArgs, mutated: false };
-  const matcherFlags = scanSearchMatcherFlags(localCmd, localArgs);
-  if (matcherFlags.hasFixedStrings) return { cmd: localCmd, args: localArgs, mutated: false };
-  const isGrepBase = GREP_BASENAMES.has(base);
-  const isBasicRegexp = matcherFlags.hasBasicRegexp;
-  if (isGrepBase && isBasicRegexp) {
-    return { cmd: localCmd, args: localArgs, mutated: false };
-  }
-  const originalPattern = localArgs[patternIdx];
-  if (originalPattern === undefined) return { cmd: localCmd, args: localArgs, mutated: false };
-  const pcre2 = matcherFlags.hasPcre2;
-  let updatedPattern = sanitizeWslRegex(originalPattern, { pcre2 });
-  let nextArgs: string[] | null = null;
-  if (updatedPattern !== originalPattern) {
-    nextArgs = [...localArgs];
-    nextArgs[patternIdx] = updatedPattern;
-  }
-
-  let activeIdx = patternIdx;
-  if (updatedPattern !== originalPattern && isGrepBase && !matcherFlags.hasAnyExplicitGrepMatcher) {
-    nextArgs ??= [...localArgs];
-    nextArgs.unshift('-E');
-    activeIdx += 1;
-  }
-
-  updatedPattern = (nextArgs ?? localArgs)[activeIdx] ?? updatedPattern;
-  if (!updatedPattern.endsWith('$') || hasOddTrailingBackslashes(updatedPattern)) {
-    return { cmd: localCmd, args: nextArgs ?? localArgs, mutated: nextArgs !== null };
-  }
-
-  const isEgrep = base === 'egrep' || base === 'egrep.exe';
-  const isGrepOrEgrep = isGrepBase || isEgrep;
-  const isRg = base === 'rg' || base === 'rg.exe';
-  let resolvedCmd = localCmd;
-  if (isGrepOrEgrep) {
-    if (isBasicRegexp) return { cmd: localCmd, args: nextArgs ?? localArgs, mutated: nextArgs !== null };
-    nextArgs ??= [...localArgs];
-    if (switchGrepMatcherToPcre2(localCmd, nextArgs)) {
-      activeIdx += 1;
-    }
-    if (isEgrep) resolvedCmd = 'grep';
-  } else if (isRg && !pcre2) {
-    // [INVARIANT]: Never rewrite ripgrep `-E` (--encoding) into `-P`; prepend `-P` cleanly instead.
-    nextArgs ??= [...localArgs];
-    nextArgs.unshift('-P');
-    activeIdx += 1;
-  }
-  const current = (nextArgs ?? localArgs)[activeIdx];
-  if (current !== undefined) {
-    nextArgs ??= [...localArgs];
-    nextArgs[activeIdx] = current.replace(/\$$/, () => '\\r?$');
-  }
-  return { cmd: resolvedCmd, args: nextArgs ?? localArgs, mutated: nextArgs !== null };
+  return collectWslPathExemptIndicesCore(base, cmd, args, precomputedPatternIdx);
 }
 
 const ATTACHED_REDIR_RE = /^([0-9]?>>?|[0-9]?<)(.+)$/;
@@ -235,20 +151,28 @@ export function normalizeWslCommandArgs(cmd: string, args: string[], alreadyStri
   const wslCmd = convertToWslPath(cmd);
   const baseCmd = path.basename(wslCmd).toLowerCase();
   const baseNoExe = baseCmd.endsWith('.exe') ? baseCmd.slice(0, -4) : baseCmd;
+  const allExemptStart = findAllArgsPathExemptStart(baseNoExe, args);
   let hasConvertible = false;
   let hasOuterQuotes = false;
-  for (const a of args) {
-    if (!hasConvertible && (a.includes(':') || a.includes('\\'))) hasConvertible = true;
-    if (!alreadyStrippedQuotes && !hasOuterQuotes && (a.startsWith("'") || a.startsWith('"'))) hasOuterQuotes = true;
-    if (hasConvertible && (alreadyStrippedQuotes || hasOuterQuotes)) break;
+  let hasDoubleQuoted = false;
+  for (let i = 0; i < args.length; i++) {
+    const a = args[i];
+    if (a === undefined) continue;
+    if (!hasConvertible && (allExemptStart === -1 || i < allExemptStart) && (a.includes(':') || a.includes('\\'))) hasConvertible = true;
+    if (!alreadyStrippedQuotes) {
+      if (!hasDoubleQuoted && a.startsWith('"')) { hasDoubleQuoted = true; hasOuterQuotes = true; }
+      else if (!hasOuterQuotes && a.startsWith("'")) hasOuterQuotes = true;
+    }
+    if (hasConvertible && (alreadyStrippedQuotes || hasDoubleQuoted)) break;
+  }
+  if (allExemptStart === 0 && !hasOuterQuotes) {
+    return { cmd: wslCmd, args };
   }
   const isSearchCmd = SEARCH_BASENAMES.has(baseCmd);
   const patternExprIdx = hasConvertible || isSearchCmd || hasOuterQuotes ? findPatternExprIndex(wslCmd, args) : -1;
-  const exempt = hasConvertible ? collectWslPathExemptIndices(wslCmd, args, patternExprIdx) : null;
-  const searchLiteralExempt = !hasOuterQuotes
-    ? null
-    : collectSearchLiteralQuoteExemptIndices(wslCmd, args, patternExprIdx);
-  const jqFilterExempt = !hasOuterQuotes ? null : collectJqFilterQuoteExemptIndices(wslCmd, args);
+  const exempt = hasConvertible && allExemptStart === -1 ? collectWslPathExemptIndicesCore(baseNoExe, wslCmd, args, patternExprIdx) : null;
+  const searchLiteralExempt = !hasOuterQuotes ? null : collectSearchLiteralQuoteExemptIndices(wslCmd, args, patternExprIdx);
+  const jqFilterExempt = hasDoubleQuoted && (baseNoExe === 'gh' || baseNoExe === 'jq') ? collectJqFilterQuoteExemptIndices(wslCmd, args) : null;
   const argJsonValues = baseNoExe === 'jq' || baseNoExe === 'yq' ? collectArgJsonValueIndices(wslCmd, args) : null;
   const inlineScriptIdx = findWslShellInlineScriptIndex(baseNoExe, args);
 
@@ -266,7 +190,7 @@ export function normalizeWslCommandArgs(cmd: string, args: string[], alreadyStri
       ) {
         next = next.slice(1, -1);
       }
-      if (exempt?.has(idx) !== true && (next.includes(':') || next.includes('\\'))) {
+      if (hasConvertible && (allExemptStart === -1 || idx < allExemptStart) && exempt?.has(idx) !== true && (next.includes(':') || next.includes('\\'))) {
         next = convertToWslPath(next);
       }
     }
@@ -295,8 +219,22 @@ export function normalizeWslCommandArgs(cmd: string, args: string[], alreadyStri
 const SHELL_OPERATORS = ['&&', '||', '|', '|&', '>', '>>', '<', '<<', '<<<', ';', '2>', '1>', '2>&1', '&'];
 const SHELL_OPERATORS_SET = new Set(SHELL_OPERATORS);
 const SHELL_OP_VALUE_FLAGS = new Set([
-  '-d', '--delimiter', '-e', '-f', '-F', '-t', '--field-separator',
+  '--delimiter', '-e', '--field-separator',
   '-m', '--message', '--msg', '-b', '--body', '--title',
+]);
+// [INVARIANT]: Single-letter flags that are booleans in common tools (`ls -t|-d|-F`) only take a value for these specific tools.
+const SHELL_OP_VALUE_FLAGS_BY_TOOL: ReadonlyMap<string, ReadonlySet<string>> = new Map([
+  ['cut', new Set(['-d', '-f'])],
+  ['paste', new Set(['-d'])],
+  ['column', new Set(['-s', '-o'])],
+  ['sort', new Set(['-t', '-k'])],
+  ['awk', new Set(['-F', '-f'])],
+  ['gawk', new Set(['-F', '-f'])],
+  ['sed', new Set(['-f'])],
+  ['grep', new Set(['-f'])],
+  ['egrep', new Set(['-f'])],
+  ['rg', new Set(['-f'])],
+  ['gh', new Set(['-t'])],
 ]);
 
 const HARD_SHELL_META_RE = /[|&;<>$`{}\r\n]/;
@@ -315,10 +253,11 @@ function matchAttachedRedirection(trimmed: string): RegExpMatchArray | null {
 
 const FIND_EXEC_FLAGS: ReadonlySet<string> = new Set(['-exec', '-execdir', '-ok', '-okdir']);
 
-function isShellWrapExemptArg(idx: number, trimmed: string, firstFindExecIdx: number, localArgs: readonly string[], exemptIndices: ReadonlySet<number>): boolean {
+function isShellWrapExemptArg(idx: number, trimmed: string, firstFindExecIdx: number, localArgs: readonly string[], exemptIndices: ReadonlySet<number>, localBase: string): boolean {
   if (exemptIndices.has(idx)) return true;
   const prev = idx > 0 ? localArgs[idx - 1] : undefined;
-  return (prev !== undefined && SHELL_OP_VALUE_FLAGS.has(prev)) || (firstFindExecIdx !== -1 && idx > firstFindExecIdx && trimmed === ';');
+  const isValueFlag = prev !== undefined && (SHELL_OP_VALUE_FLAGS.has(prev) || SHELL_OP_VALUE_FLAGS_BY_TOOL.get(localBase)?.has(prev) === true);
+  return isValueFlag || (firstFindExecIdx !== -1 && idx > firstFindExecIdx && trimmed === ';');
 }
 
 const SIMPLE_CMD_RE = /^[a-zA-Z0-9_.-]+$/;
@@ -330,7 +269,7 @@ export function wrapBuiltinOrShellCommand(localCmd: string, localArgs: string[],
   if (findWslShellInlineScriptIndex(localCmd, localArgs) !== -1) return { cmd: localCmd, args: localArgs };
   const firstFindExecIdx = localBase === 'find' ? localArgs.findIndex(x => FIND_EXEC_FLAGS.has(x)) : -1;
   let cachedExemptIndices: ReadonlySet<number> | null = null;
-  const getExemptIndices = (): ReadonlySet<number> => (cachedExemptIndices ??= collectWslPathExemptIndices(localCmd, localArgs));
+  const getExemptIndices = (): ReadonlySet<number> => (cachedExemptIndices ??= collectWslPathExemptIndicesCore(localBase, localCmd, localArgs));
   let hasCmdMeta = false;
   if (!SIMPLE_CMD_RE.test(localCmd)) {
     const hasHardShellMeta = HARD_SHELL_META_RE.test(localCmd);
@@ -341,7 +280,7 @@ export function wrapBuiltinOrShellCommand(localCmd: string, localArgs: string[],
   }
   const hasArgMeta = localArgs.some((a, idx) => {
     const trimmed = (a.length > 0 && a.charCodeAt(0) > 32 && a.charCodeAt(a.length - 1) > 32) ? a : a.trim();
-    return (SHELL_OPERATORS_SET.has(trimmed) || matchAttachedRedirection(trimmed) !== null) && !isShellWrapExemptArg(idx, trimmed, firstFindExecIdx, localArgs, getExemptIndices());
+    return (SHELL_OPERATORS_SET.has(trimmed) || matchAttachedRedirection(trimmed) !== null) && !isShellWrapExemptArg(idx, trimmed, firstFindExecIdx, localArgs, getExemptIndices(), localBase);
   });
   if (!BUILT_INS_SET.has(localCmdLower) && !(target === 'wsl2' && (hasCmdMeta || hasArgMeta))) return { cmd: localCmd, args: localArgs };
   console.error(`\n${ANSI_WARN}   💡 AGENT HINT: '${sanitizeBannerToken(localCmd)}' is a shell built-in or contains shell metacharacters.${ANSI_RESET}`);
@@ -350,7 +289,7 @@ export function wrapBuiltinOrShellCommand(localCmd: string, localArgs: string[],
   const exemptIndices = getExemptIndices();
   const renderedArgs = localArgs.map((a, idx) => {
     const trimmed = a.trim();
-    const skipOp = isShellWrapExemptArg(idx, trimmed, firstFindExecIdx, localArgs, exemptIndices);
+    const skipOp = isShellWrapExemptArg(idx, trimmed, firstFindExecIdx, localArgs, exemptIndices, localBase);
     if (!skipOp && SHELL_OPERATORS_SET.has(trimmed)) return trimmed;
     const redir = !skipOp ? matchAttachedRedirection(trimmed) : null;
     if (redir?.[1] !== undefined && redir[2] !== undefined) return FD_REDIR_TARGET_RE.test(redir[2]) ? trimmed : `${redir[1]}${escapeUnixArg(redir[2], false)}`;
@@ -362,16 +301,25 @@ export function wrapBuiltinOrShellCommand(localCmd: string, localArgs: string[],
 function findEmbeddedShellInlineIdx(cmdBase: string, args: readonly string[]): number {
   const isCmdShell = isCmd(cmdBase);
   for (let i = 0; i < args.length; i++) {
-    const low = (args[i] ?? '').toLowerCase();
-    if (low === '--') return -1;
+    const raw = args[i] ?? '';
+    if (raw === '--') return -1;
     if (isCmdShell) {
-      if (low === '/k') return -1;
-      if (low === '/c') return i;
+      if (raw === '/k' || raw === '/K') return -1;
+      if (raw === '/c' || raw === '/C') return i;
       continue;
     }
-    const head = low.includes(':') ? low.slice(0, low.indexOf(':')) : low;
-    if (head === '-file' || head === '-f' || head === '-encodedcommand' || head === '-ec' || head === '-en') return -1;
-    if (head === '-c' || head === '-command') return i;
+    if (!raw.startsWith('-') && !raw.startsWith('/')) return -1;
+    const norm = normalizePwshFlagToken(raw.toLowerCase());
+    if (!norm.startsWith('-')) return -1;
+    const colonIdx = norm.indexOf(':');
+    const head = colonIdx !== -1 ? norm.slice(0, colonIdx) : norm;
+    if (shouldSkipPwshValueOperand(head, colonIdx !== -1, args[i + 1])) {
+      i++;
+      continue;
+    }
+    if (isPwshFileFlag(head) || isPwshEncodedCommandFlag(head)) return -1;
+    if (head === '-cwa' || (head.length >= 9 && '-commandwithargs'.startsWith(head))) return -1;
+    if (isPwshCommandFlag(head)) return i;
   }
   return -1;
 }
@@ -424,6 +372,34 @@ function rewriteWslShellEntrypoint(
   return script.length > 0 ? { cmd: 'bash', args: ['-c', script] } : { cmd: wslCmdIn, args: wslArgsIn };
 }
 
+function normalizeWslArgsPaths(args: string[], wslCmdBaseNoExe: string, skipArgPathNormalize: boolean): string[] {
+  if (skipArgPathNormalize) return args;
+  const allExemptStart = findAllArgsPathExemptStart(wslCmdBaseNoExe, args);
+  if (allExemptStart === 0) return args;
+  const inlineScriptIdx = findWslShellInlineScriptIndex(wslCmdBaseNoExe, args);
+  let hasConvertibleArg = false;
+  for (let i = 0; i < args.length; i++) {
+    if (i === inlineScriptIdx || (allExemptStart !== -1 && i >= allExemptStart)) continue;
+    const arg = args[i];
+    if (arg !== undefined && (arg.includes(':') || arg.includes('\\'))) { hasConvertibleArg = true; break; }
+  }
+  if (!hasConvertibleArg) return args;
+  const exempt = allExemptStart === -1 ? collectWslPathExemptIndicesCore(wslCmdBaseNoExe, wslCmdBaseNoExe, args) : null;
+  let outArgs: string[] | null = null;
+  for (let i = 0; i < args.length; i++) {
+    if (i === inlineScriptIdx || (allExemptStart !== -1 && i >= allExemptStart)) continue;
+    const arg = args[i];
+    if (arg === undefined || exempt?.has(i) === true || (!arg.includes(':') && !arg.includes('\\'))) continue;
+    const converted = convertToWslPath(arg);
+    if (converted !== arg) {
+      outArgs ??= [...args];
+      outArgs[i] = converted;
+    }
+  }
+  return outArgs ?? args;
+}
+
+// [INTENT]: Build final `wsl.exe --cd ... -e env` invocation with UUID injection, inner `env` sanitization, and `~/` subdir `cd`.
 export function wrapFinalWslCommand(
   cmd: string,
   args: string[],
@@ -441,35 +417,11 @@ export function wrapFinalWslCommand(
   const wslCwd = isTildePrefix
     ? '~'
     : (isPosixInternalCwd ? (trimmedPayloadCwd ?? cwd) : convertToWslPath(trimmedPayloadCwd !== undefined && trimmedPayloadCwd.length > 0 ? (trimmedPayloadCwd === cwd && path.isAbsolute(cwd) ? cwd : path.resolve(cwd, trimmedPayloadCwd)) : cwd));
-  let wslArgs = args;
   let wslCmd = cmd;
   const hasWslCmdSep = wslCmd.includes('/') || wslCmd.includes('\\');
   const wslCmdBase = (hasWslCmdSep ? path.posix.basename(wslCmd.replace(/\\/g, '/')) : wslCmd).toLowerCase();
   const wslCmdBaseNoExe = wslCmdBase.endsWith('.exe') ? wslCmdBase.slice(0, -4) : wslCmdBase;
-  const inlineScriptIdx = findWslShellInlineScriptIndex(wslCmdBaseNoExe, args);
-  let hasConvertibleArg = false;
-  let outArgs: string[] | null = null;
-  if (!skipArgPathNormalize) {
-    for (let i = inlineScriptIdx + 1; i < args.length; i++) {
-      const arg = args[i];
-      if (arg === undefined || (!arg.includes(':') && !arg.includes('\\'))) continue;
-      hasConvertibleArg = true;
-      break;
-    }
-  }
-  if (hasConvertibleArg) {
-    const exempt = collectWslPathExemptIndices(wslCmdBaseNoExe, args);
-    for (let i = inlineScriptIdx + 1; i < args.length; i++) {
-      const arg = args[i];
-      if (arg === undefined || exempt.has(i) || (!arg.includes(':') && !arg.includes('\\'))) continue;
-      const converted = convertToWslPath(arg);
-      if (converted !== arg) {
-        outArgs ??= [...args];
-        outArgs[i] = converted;
-      }
-    }
-    if (outArgs !== null) wslArgs = outArgs;
-  }
+  let wslArgs = normalizeWslArgsPaths(args, wslCmdBaseNoExe, skipArgPathNormalize);
   ({ cmd: wslCmd, args: wslArgs } = rewriteWslShellEntrypoint(wslCmd, wslArgs, hasWslCmdSep, wslCmdBase, payload, tempScriptPath));
 
   const isTildeScript = payload.type === 'script' && tempScriptPath === null && payload.scriptPath.startsWith('~/');

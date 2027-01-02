@@ -6,7 +6,7 @@ import { sanitizeBannerToken } from './ansi.js';
 
 const UNC_OR_DEVICE_RE = /^[/\\]{2}/;
 const DRIVE_PREFIX_RE = /^[a-zA-Z]:/;
-const DOS_DEVICE_RE = /^(?:CON|PRN|AUX|NUL|CONIN\$|CONOUT\$|COM[1-9]|LPT[1-9]) *(?:\.[\s\S]*)?$/i;
+const DOS_DEVICE_RE = /^(?:CON|PRN|AUX|NUL|CONIN\$|CONOUT\$|COM[1-9\u00b9\u00b2\u00b3]|LPT[1-9\u00b9\u00b2\u00b3]) *(?:\.[\s\S]*)?$/i;
 
 function isDosDeviceSegmentCandidate(rawPath: string, segStart: number, segEnd: number): boolean {
   let cleanEnd = segEnd;
@@ -112,6 +112,7 @@ function resolveRealpathCached(targetPath: string, realpathCache?: Map<string, s
   try {
     resolved = fs.realpathSync.native(targetPath);
   } catch {
+    // [INTENT]: Fail closed on unresolvable paths (e.g. ENOENT, ELOOP, EACCES).
     resolved = null;
   }
   realpathCache?.set(targetPath, resolved);
@@ -148,6 +149,7 @@ function lstatCached(curPath: string, probeCache: RealPathProbeCache): 'file' | 
     const st = fs.lstatSync(curPath, { throwIfNoEntry: false });
     if (st !== undefined) kind = classifyLstatKind(st);
   } catch {
+    // [INTENT]: Fail closed as 'symlink' so callers fall back to realpathSync.native verification.
     kind = 'symlink';
   }
   lstats.set(curPath, kind);
@@ -299,6 +301,7 @@ export function readSmallNoFollowFile(
   try {
     return readBoundedNoFollowBuffer(filePath, maxBytes, skipPreChecks, expectedStat).toString('utf8');
   } catch {
+    // [INTENT]: Fail closed returning null on missing, symlinked, oversized, or unreadable files.
     return null;
   }
 }
@@ -329,12 +332,16 @@ export function ensureSafeTempDir(dirPath: string): void {
   if (postStat === undefined || postStat.isSymbolicLink() || !postStat.isDirectory()) {
     throw new Error(`Unsafe temp directory after creation: ${dirPath}`);
   }
-  if (process.platform !== 'win32' && typeof process.getuid === 'function' && postStat.uid !== process.getuid()) {
-    throw new Error(`Temp directory not owned by current user: ${dirPath}`);
+  if (process.platform !== 'win32' && typeof process.getuid === 'function') {
+    if (postStat.uid !== process.getuid()) {
+      throw new Error(`Temp directory not owned by current user: ${dirPath}`);
+    }
+    if ((postStat.mode & 0o077) !== 0) fs.chmodSync(dirPath, 0o700);
   }
 }
 
-function assertNoSymlinkAncestorsWithinRoot(dir: string, root: string): void {
+// [BOUNDARY]: Walks upward rejecting symlink or non-directory ancestors, halting at `root` (case-insensitive on win32), and fails closed via throw.
+export function assertNoSymlinkAncestorsWithinRoot(dir: string, root: string): void {
   const resolvedRoot = path.resolve(root);
   let cur = path.resolve(dir);
   while (isPathContained(cur, resolvedRoot)) {
@@ -396,67 +403,4 @@ export function safeLstatSync(targetPath: string): fs.Stats | undefined {
   }
 }
 
-/**
- * [INTENT]: Safely open an output redirect file (`0o600`, `O_NOFOLLOW`, regular file check, optional root containment).
- * [INVARIANT]: Uses O_CREAT|O_EXCL for new files and defers ftruncateSync(0) on existing files until fstat dev/ino matches pre-open lstatSync (never O_TRUNC before identity check).
- */
-export function openSafeOutputStreamFd(outPath: string, containmentRoot?: string): number {
-  if (hasUnsafeWin32PathSyntax(outPath) || (containmentRoot !== undefined && hasUnsafeWin32PathSyntax(containmentRoot))) {
-    throw new Error(`Unsafe output file path syntax: ${outPath}`);
-  }
-  const resolvedOut = path.resolve(outPath);
-  if (hasUnsafeWin32PathSyntax(resolvedOut)) {
-    throw new Error(`Unsafe output file path syntax: ${outPath}`);
-  }
-  const dir = path.dirname(resolvedOut);
-  if (containmentRoot !== undefined) {
-    if (!isPathContained(resolvedOut, containmentRoot)) {
-      throw new Error(`Output file path escapes working directory: ${outPath}`);
-    }
-    assertNoSymlinkAncestorsWithinRoot(dir, containmentRoot);
-  }
-  const preDirStat = fs.lstatSync(dir, { throwIfNoEntry: false });
-  if (preDirStat !== undefined) {
-    if (preDirStat.isSymbolicLink() || !preDirStat.isDirectory()) {
-      throw new Error(`Refusing symlink or non-directory parent for output file: ${dir}`);
-    }
-  } else {
-    fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
-  }
-  const postDirStat = preDirStat ?? fs.lstatSync(dir, { throwIfNoEntry: false });
-  if (postDirStat === undefined || postDirStat.isSymbolicLink() || !postDirStat.isDirectory()) {
-    throw new Error(`Unsafe output parent directory: ${dir}`);
-  }
-  if (containmentRoot !== undefined) {
-    const realRoot = fs.realpathSync.native(path.resolve(containmentRoot));
-    const realDir = fs.realpathSync.native(dir);
-    if (!isPathContained(realDir, realRoot)) {
-      throw new Error(`Output directory escapes working directory after realpath: ${dir}`);
-    }
-  }
-  const existingTarget = fs.lstatSync(resolvedOut, { throwIfNoEntry: false });
-  if (existingTarget !== undefined && (existingTarget.isSymbolicLink() || !existingTarget.isFile())) {
-    throw new Error(`Refusing symlink or non-regular output target: ${resolvedOut}`);
-  }
-  const noFollow = typeof fs.constants.O_NOFOLLOW === 'number' ? fs.constants.O_NOFOLLOW : 0;
-  const openFlags = existingTarget === undefined
-    ? fs.constants.O_WRONLY | fs.constants.O_CREAT | fs.constants.O_EXCL | noFollow
-    : fs.constants.O_WRONLY | noFollow;
-  const fd = fs.openSync(resolvedOut, openFlags, 0o600);
-  try {
-    const fst = fs.fstatSync(fd);
-    if (!fst.isFile()) {
-      throw new Error(`Output target is not a regular file: ${resolvedOut}`);
-    }
-    if (existingTarget !== undefined) {
-      if (fst.dev !== existingTarget.dev || fst.ino !== existingTarget.ino) {
-        throw new Error(`Output target identity changed during open: ${resolvedOut}`);
-      }
-      fs.ftruncateSync(fd, 0);
-    }
-    return fd;
-  } catch (err) {
-    fs.closeSync(fd);
-    throw err;
-  }
-}
+export { openSafeOutputStreamFd } from './path-output-stream.js';

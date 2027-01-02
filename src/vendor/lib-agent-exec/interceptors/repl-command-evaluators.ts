@@ -1,10 +1,17 @@
 // @ts-nocheck
 /** [INTENT]: Pure typed command-safety evaluators using `ShellBodyRuleId` switch dispatch and `ReadonlySet` lookups over `BodyInvocation` objects. */
-import { type PmDelegationResult, inspectPmWrapperTokens } from '../argv/wrapper-unwrapper.js';
-import { PM2_VALUE_FLAGS, PM_WRAPPER_BASES, charSetFrom } from '../argv/tool-specs.js';
+import {
+  findInteractiveFlagInInvocations,
+  findNodeInspectSubcmdInInvocations,
+  getCachedPmDelegation,
+  isPrePositionalWatchHelp,
+  normalizeLongFlag,
+} from './repl-inspect-evaluators.js';
+export { findInteractiveFlagInInvocations, findNodeInspectSubcmdInInvocations };
+import { PM2_VALUE_FLAGS, PM_WRAPPER_BASES, POSIX_SHELL_BASE_SET as POSIX_SHELL_BASES, WSL_SESSION_VALUE_FLAG_SET, charSetFrom } from '../argv/tool-specs.js';
+import { CONTAINER_GLOBAL_VALUE_FLAGS } from './container-global-flags.js';
 import { parseShortOptionCluster } from '../argv/argv-scanner.js';
 import { parseCmdExeSwitchArg } from '../path-convert.js';
-import { DB_CLIENT_BASE_NAMES } from './repl-db-ssh-parsers.js';
 import { NODE_VALUE_FLAGS, inspectJsShortCluster, isNodeShortEvalCluster } from './repl-runtime-parsers.js';
 import {
   type BodyInvocation,
@@ -13,6 +20,9 @@ import {
   parsePwshShellInvocation,
 } from './repl-shell-wrapper-peeler.js';
 import { hasJournalctlFollowFlag, hasTailFollowFlag } from './utils.js';
+import { buildNonCodeSpans } from '../quote-spans.js';
+import { POSIX_SHELL_SPAN_OPTS, PWSH_SHELL_SPAN_OPTS } from './repl-ansi-c-decoder.js';
+import { extractDoubleQuotedCommandSubstitutions } from '../shell-ir/shell-subst.js';
 
 export type ShellBodyRuleId =
   | 'watch'
@@ -37,7 +47,6 @@ export interface ShellBodyMatcher {
   readonly exec: (body: string) => ShellBodyMatchExecResult | null;
 }
 
-const POSIX_SHELL_BASES: ReadonlySet<string> = new Set(['bash', 'sh', 'zsh', 'ash', 'dash']);
 const PWSH_BASES: ReadonlySet<string> = new Set(['pwsh', 'powershell']);
 const CONTAINER_CLI_BASES: ReadonlySet<string> = new Set(['docker', 'docker-compose', 'podman', 'podman-compose', 'kubectl']);
 const CONTAINER_LOGS_VALUE_FLAGS: ReadonlySet<string> = new Set([
@@ -47,31 +56,17 @@ const CONTAINER_LOGS_SHORT_VAL_CHARS: ReadonlySet<string> = charSetFrom('ncl');
 const FALSY_BOOL_VALS: ReadonlySet<string> = new Set(['false', '0', 'no', 'off']);
 
 const NODE_WATCH_BASES: ReadonlySet<string> = new Set([
-  'node', 'bun', 'deno', 'tsx', 'npx', 'pnpx', 'bunx', 'yarn', 'pnpm', 'npm', 'vitest', 'jest',
+  'node', 'deno', 'tsx', 'vitest', 'jest', ...PM_WRAPPER_BASES,
 ]);
-const BUN_DENO_SUBCMDS: ReadonlySet<string> = new Set(['run', 'test', 'bench', 'serve', 'task', 'eval', 'x', 'exec']);
 const PM2_INTERACTIVE_SUBCMDS: ReadonlySet<string> = new Set(['logs', 'monit', 'dash']);
 const PWSH_UI_CMDLETS_LOWER: ReadonlySet<string> = new Set([
   'get-credential', 'show-command', 'out-gridview', 'read-host', 'promptforchoice',
 ]);
 const PWSH_PROMPT_FOR_CHOICE_RE = /\.PromptForChoice\b/i;
-const PWSH_UI_STMT_RE = /(?:^|[;&|({=])\s*(?:\$[A-Za-z_]\w*\s*=\s*)?(?:Get-Credential|Show-Command|Out-GridView|Read-Host)\b/i;
-const PWSH_UI_TOKEN_RE = /\b(?:Get-Credential|Show-Command|Out-GridView|Read-Host|PromptForChoice)\b/i;
-
-function normalizeLongFlag(rawKey: string): string {
-  const low = rawKey.toLowerCase();
-  return low.startsWith('--') ? `--${low.slice(2).replaceAll('_', '-')}` : low;
-}
-
-function isInspectorLongFlag(normKey: string): boolean {
-  return normKey === '--inspect'
-    || normKey === '--inspect-brk'
-    || normKey === '--inspect-wait'
-    || normKey === '--inspect-port'
-    || normKey === '--debug-port';
-}
+const PWSH_UI_STMT_RE = /(?:^|[;&|({=]|\b(?:return|throw|exit))\s*(?:\$[A-Za-z_]\w*\s*=\s*)?(?:Get-Credential|Show-Command|Out-GridView|Read-Host)\b/i;
 
 function isActiveWatchLongFlag(rawArg: string): boolean {
+  if (!rawArg.startsWith('--')) return false;
   const eq = rawArg.indexOf('=');
   const normKey = normalizeLongFlag(eq === -1 ? rawArg : rawArg.slice(0, eq));
   if (normKey !== '--watch' && normKey !== '--watch-path' && normKey !== '--watch-hmr' && normKey !== '--watchall' && normKey !== '--hot') {
@@ -81,147 +76,8 @@ function isActiveWatchLongFlag(rawArg: string): boolean {
   return !FALSY_BOOL_VALS.has(rawArg.slice(eq + 1).toLowerCase());
 }
 
-function scanPythonShortCluster(
-  arg: string,
-  nextArg: string | undefined,
-): 'interactive' | 'stop-false' | 'consume-next' | 'continue' {
-  for (let k = 1; k < arg.length; k++) {
-    const ch = arg.charAt(k);
-    if (ch === 'i') return 'interactive';
-    if (ch === 'c') return 'stop-false';
-    if (ch === 'm') {
-      const modName = k + 1 < arg.length ? arg.slice(k + 1) : nextArg;
-      return modName?.toLowerCase() === 'pdb' ? 'interactive' : 'stop-false';
-    }
-    if (ch === 'W' || ch === 'X') {
-      return k === arg.length - 1 ? 'consume-next' : 'continue';
-    }
-  }
-  return 'continue';
-}
-
-function checkPythonInteractiveFlags(args: readonly string[]): boolean {
-  for (let i = 0; i < args.length; i++) {
-    const a = args[i];
-    if (a === undefined || a === '--') return false;
-    const eq = a.indexOf('=');
-    const rawKey = eq === -1 ? a : a.slice(0, eq);
-    if (rawKey.toLowerCase() === '--interactive') return true;
-    if (rawKey === '--check-hash-based-pycs') {
-      if (eq === -1) i += 1;
-      continue;
-    }
-    if (a.startsWith('--')) continue;
-    if (a.startsWith('-') && a.length > 1) {
-      const clusterRes = scanPythonShortCluster(a, args[i + 1]);
-      if (clusterRes === 'interactive') return true;
-      if (clusterRes === 'stop-false') return false;
-      if (clusterRes === 'consume-next') i += 1;
-      continue;
-    }
-    return false;
-  }
-  return false;
-}
-
-function checkJsOrReplInspectorFlags(base: string, args: readonly string[], replBaseSet: ReadonlySet<string>): boolean {
-  const isNode = base === 'node';
-  const isBunOrDeno = base === 'bun' || base === 'deno';
-  const isJs = isNode || isBunOrDeno || base === 'tsx' || base === 'ts-node';
-  if (!isJs && !replBaseSet.has(base)) return false;
-
-  let skippedSubcmd = !isBunOrDeno;
-  for (let i = 0; i < args.length; i++) {
-    const a = args[i];
-    if (a === undefined || a === '--') return false;
-    const eq = a.indexOf('=');
-    const rawKey = eq === -1 ? a : a.slice(0, eq);
-    const normKey = normalizeLongFlag(rawKey);
-    if (isInspectorLongFlag(normKey)) return true;
-    const jsShort = isJs && eq === -1 ? inspectJsShortCluster(rawKey, isBunOrDeno) : null;
-    if (isJs && (normKey === '--interactive' || jsShort?.hasInteractive === true)) return true;
-    if (rawKey === '-e' || rawKey === '-p' || normKey === '--eval' || normKey === '--print' || jsShort?.consumesNext === true) {
-      if (eq === -1) i += 1;
-      continue;
-    }
-    if (a.startsWith('-')) {
-      if (eq === -1 && (NODE_VALUE_FLAGS.has(rawKey) || NODE_VALUE_FLAGS.has(normKey) || (isBunOrDeno && rawKey === '-c'))) {
-        i += 1;
-      }
-      continue;
-    }
-    if (!skippedSubcmd && BUN_DENO_SUBCMDS.has(a.toLowerCase())) {
-      skippedSubcmd = true;
-      continue;
-    }
-    return false;
-  }
-  return false;
-}
-
-/** [INTENT]: Match interactive/inspector flags (`-i`, `--interactive`, `--inspect*`, `--debug-port`, `python -m pdb`) across parsed `BodyInvocation`s. */
-export function findInteractiveFlagInInvocations(
-  invocations: readonly BodyInvocation[],
-  replBaseSet: ReadonlySet<string>,
-): string | null {
-  for (const inv of invocations) {
-    const { base, args, rawCmd } = inv;
-    if (POSIX_SHELL_BASES.has(base)) {
-      if (parsePosixShellInvocation(args).sawInteractive) return rawCmd;
-      continue;
-    }
-    if (base === 'python' || base === 'python3') {
-      if (checkPythonInteractiveFlags(args)) return rawCmd;
-      continue;
-    }
-    if (!DB_CLIENT_BASE_NAMES.has(base) && checkJsOrReplInspectorFlags(base, args, replBaseSet)) {
-      return rawCmd;
-    }
-    const pm = getCachedPmDelegation(inv);
-    if (pm !== null) {
-      if (POSIX_SHELL_BASES.has(pm.base) && parsePosixShellInvocation(pm.args).sawInteractive) return pm.rawTarget;
-      if ((pm.base === 'python' || pm.base === 'python3') && checkPythonInteractiveFlags(pm.args)) return pm.rawTarget;
-      if (!DB_CLIENT_BASE_NAMES.has(pm.base) && checkJsOrReplInspectorFlags(pm.base, pm.args, replBaseSet)) return pm.rawTarget;
-    }
-  }
-  return null;
-}
-
-function hasNodeInspectFirstPositional(args: readonly string[]): boolean {
-  for (let i = 0; i < args.length; i++) {
-    const a = args[i];
-    if (a === undefined || a === '--') return false;
-    const eq = a.indexOf('=');
-    const rawKey = eq === -1 ? a : a.slice(0, eq);
-    const normKey = normalizeLongFlag(rawKey);
-    if (rawKey === '-e' || rawKey === '-p' || normKey === '--eval' || normKey === '--print' || isNodeShortEvalCluster(rawKey)) {
-      return false;
-    }
-    if (a.startsWith('-')) {
-      if (eq === -1 && (NODE_VALUE_FLAGS.has(rawKey) || NODE_VALUE_FLAGS.has(normKey))) i += 1;
-      continue;
-    }
-    return a.toLowerCase() === 'inspect';
-  }
-  return false;
-}
-
-export function findNodeInspectSubcmdInInvocations(invocations: readonly BodyInvocation[]): string | null {
-  for (const inv of invocations) {
-    if (inv.base === 'node' && hasNodeInspectFirstPositional(inv.args)) return inv.rawCmd;
-    const pm = getCachedPmDelegation(inv);
-    if (pm !== null && pm.base === 'node' && hasNodeInspectFirstPositional(pm.args)) return pm.rawTarget;
-  }
-  return null;
-}
-
-const CONTAINER_GLOBAL_VALUE_FLAGS: ReadonlySet<string> = new Set([
-  '-h', '--host', '-c', '--context', '-l', '--log-level', '--config', '--tlscacert', '--tlscert', '--tlskey',
-  '-n', '--namespace', '--kubeconfig', '--cluster', '--user', '--as', '--as-group', '--token', '-s', '--server',
-  '-f', '--file', '-p', '--project-name', '--env-file', '--project-directory', '--profile', '--ansi', '--progress',
-]);
 const CONTAINER_GROUP_PREFIXES: ReadonlySet<string> = new Set(['compose', 'container', 'service', 'stack', 'pod']);
-const WSL_PREFIX_VALUE_FLAGS: ReadonlySet<string> = new Set(['-d', '--distribution', '-u', '--user', '--cd', '--shell-type']);
+const WSL_PREFIX_VALUE_FLAGS: ReadonlySet<string> = WSL_SESSION_VALUE_FLAG_SET;
 
 function findContainerLogsStartIndex(args: readonly string[]): number {
   for (let i = 0; i < args.length; i++) {
@@ -247,18 +103,18 @@ function isContainerLogsFollow(args: readonly string[]): boolean {
   for (let i = startIdx; i < args.length; i++) {
     const a = args[i];
     if (a === undefined || a === '--') break;
+    if (!a.startsWith('-')) continue;
     const eq = a.indexOf('=');
     const key = (eq === -1 ? a : a.slice(0, eq)).toLowerCase();
-    const val = eq === -1 ? undefined : a.slice(eq + 1).toLowerCase();
     if (key === '--follow' || key === '-f') {
-      activeFollow = val === undefined || !FALSY_BOOL_VALS.has(val);
+      activeFollow = eq === -1 || !FALSY_BOOL_VALS.has(a.slice(eq + 1).toLowerCase());
       continue;
     }
     if (eq === -1 && CONTAINER_LOGS_VALUE_FLAGS.has(key)) { i += 1; continue; }
     if (!a.startsWith('--') && a.startsWith('-') && eq === -1) {
       const cluster = parseShortOptionCluster(a, CONTAINER_LOGS_SHORT_VAL_CHARS);
       if (cluster !== null) {
-        if (cluster.prefixFlags.some((c) => c.toLowerCase() === 'f') || cluster.terminalChar.toLowerCase() === 'f') {
+        if (cluster.prefixFlags.some((c) => c === 'f') || cluster.terminalChar === 'f') {
           activeFollow = true;
         }
         if (CONTAINER_LOGS_SHORT_VAL_CHARS.has(cluster.terminalChar) && cluster.attachedValue === undefined) {
@@ -271,11 +127,37 @@ function isContainerLogsFollow(args: readonly string[]): boolean {
 }
 
 function hasActiveNodeWatchFlag(base: string, args: readonly string[]): boolean {
-  if (PM_WRAPPER_BASES.has(base)) return args.some(isActiveWatchLongFlag);
-  if (base !== 'node') {
+  // [INVARIANT]: Exclude 'bun' so it falls through to the sawPos '--' guard below (allowing 'bun -- --watch' while catching 'bun <pos> -- --watch').
+  if ((PM_WRAPPER_BASES.has(base) && base !== 'bun') || base === 'vitest' || base === 'jest') {
     for (const a of args) {
-      if (a === '--') return false;
+      if (a === '--') continue;
       if (isActiveWatchLongFlag(a)) return true;
+    }
+    return false;
+  }
+  if (base !== 'node') {
+    let sawPos = false;
+    let pastDoubleDash = false;
+    for (let i = 0; i < args.length; i++) {
+      const a = args[i];
+      if (a === undefined) break;
+      if (a === '--') {
+        if (base !== 'bun' || !sawPos) return false;
+        pastDoubleDash = true;
+        continue;
+      }
+      if (isActiveWatchLongFlag(a)) return true;
+      if (pastDoubleDash) continue;
+      if (!a.startsWith('-')) {
+        sawPos = true;
+        continue;
+      }
+      if (!a.includes('=')) {
+        const normKey = normalizeLongFlag(a);
+        if (NODE_VALUE_FLAGS.has(a) || NODE_VALUE_FLAGS.has(normKey) || ((base === 'bun' || base === 'deno') && a === '-c') || a === '-e' || a === '-p' || normKey === '--eval' || normKey === '--print' || isNodeShortEvalCluster(a, base === 'bun' || base === 'deno')) {
+          i += 1;
+        }
+      }
     }
     return false;
   }
@@ -294,20 +176,37 @@ function hasActiveNodeWatchFlag(base: string, args: readonly string[]): boolean 
   return false;
 }
 
-function isBunOrDenoRepl(args: readonly string[]): boolean {
+/**
+ * [INTENT]: Classify `bun`/`deno` `repl` invocations while exempting bare `-h`/`-V`/`--help`/`--version` flags.
+ * [INVARIANT]: Stops at `--`, returns `false` on bare help/version flags before or after `repl`, restricts eval-flag exits to `!sawRepl`, and skips value-flag operands in both phases.
+ */
+export function isBunOrDenoRepl(args: readonly string[]): boolean {
+  let sawRepl = false;
   for (let i = 0; i < args.length; i++) {
     const a = args[i];
-    if (a === undefined || a === '--') return false;
+    if (a === undefined || a === '--') break;
     if (a.startsWith('-')) {
       const eq = a.indexOf('=');
       const rawKey = eq === -1 ? a : a.slice(0, eq);
-      const normKey = normalizeLongFlag(rawKey);
-      if (eq === -1 && (rawKey === '-c' || NODE_VALUE_FLAGS.has(rawKey) || NODE_VALUE_FLAGS.has(normKey))) i += 1;
+      const normKey = rawKey.startsWith('--') ? normalizeLongFlag(rawKey) : rawKey;
+      if (eq === -1 && (rawKey === '-h' || rawKey === '-V' || normKey === '--help' || normKey === '--version')) {
+        return false;
+      }
+      const shortCluster = eq === -1 ? inspectJsShortCluster(rawKey, true) : null;
+      if (!sawRepl && (rawKey === '-e' || rawKey === '-p' || normKey === '--eval' || normKey === '--print' || shortCluster?.hasEval === true)) {
+        return false;
+      }
+      if (eq === -1 && (rawKey === '-c' || shortCluster?.consumesNext === true || NODE_VALUE_FLAGS.has(rawKey) || NODE_VALUE_FLAGS.has(normKey))) {
+        i += 1;
+      }
       continue;
     }
-    return a.toLowerCase() === 'repl';
+    if (!sawRepl) {
+      if (a.toLowerCase() !== 'repl') return false;
+      sawRepl = true;
+    }
   }
-  return false;
+  return sawRepl;
 }
 
 function isTsxOrVitestWatch(base: string, args: readonly string[]): boolean {
@@ -315,17 +214,22 @@ function isTsxOrVitestWatch(base: string, args: readonly string[]): boolean {
   let checkedSubcmd = false;
   for (let i = 0; i < args.length; i++) {
     const a = args[i];
-    if (a === undefined || a === '--') break;
+    if (a === undefined) break;
+    if (a === '--') {
+      return base === 'vitest' && args.slice(i + 1).some(isActiveWatchLongFlag);
+    }
     if (isActiveWatchLongFlag(a)) return true;
     if (a.startsWith('-')) {
-      const eq = a.indexOf('=');
-      const normKey = normalizeLongFlag(eq === -1 ? a : a.slice(0, eq));
-      if (eq === -1 && (a === '-c' || NODE_VALUE_FLAGS.has(a) || NODE_VALUE_FLAGS.has(normKey))) i += 1;
+      if (!a.includes('=')) {
+        const normKey = normalizeLongFlag(a);
+        if ((base === 'vitest' && a === '-c') || a === '-e' || a === '-p' || normKey === '--eval' || normKey === '--print' || NODE_VALUE_FLAGS.has(a) || NODE_VALUE_FLAGS.has(normKey)) i += 1;
+      }
       continue;
     }
     if (!checkedSubcmd) {
       checkedSubcmd = true;
       if (a.toLowerCase() === 'watch') return true;
+      if (base === 'tsx') return false;
     }
   }
   return false;
@@ -335,11 +239,21 @@ function isPm2Interactive(args: readonly string[]): boolean {
   for (let i = 0; i < args.length; i++) {
     const a = args[i];
     if (a === undefined || a === '--') return false;
+    if (a === '-h' || a === '--help') return false;
     if (a.startsWith('-')) {
       if (!a.includes('=') && PM2_VALUE_FLAGS.has(a)) i += 1;
       continue;
     }
-    return PM2_INTERACTIVE_SUBCMDS.has(a.toLowerCase());
+    const sub = a.toLowerCase();
+    if (!PM2_INTERACTIVE_SUBCMDS.has(sub)) return false;
+    for (let j = i + 1; j < args.length; j++) {
+      const b = args[j];
+      if (b === undefined || b === '--') break;
+      if (b === '-h' || b === '--help') return false;
+      if (sub === 'logs' && b === '--nostream') return false;
+      if (b.startsWith('-') && !b.includes('=') && PM2_VALUE_FLAGS.has(b)) j += 1;
+    }
+    return true;
   }
   return false;
 }
@@ -368,10 +282,28 @@ function isInlineShellInvocation(inv: BodyInvocation): boolean {
   return false;
 }
 
+function maskNonCodeSpansForPwshUi(body: string, isPwsh: boolean): string {
+  const spans = buildNonCodeSpans(body, isPwsh ? PWSH_SHELL_SPAN_OPTS : POSIX_SHELL_SPAN_OPTS);
+  if (spans.length === 0) return body;
+  let out = '';
+  let last = 0;
+  for (const s of spans) {
+    out += body.slice(last, s.start) + ' ';
+    // [INVARIANT]: Preserve executable `$(...)` subexpressions inside double-quoted strings so `$($Host.UI.PromptForChoice(...))` cannot hide behind span masking.
+    if (body[s.start] === '"' && s.end - s.start > 3) {
+      const inner = body.slice(s.start + 1, s.end - 1);
+      const subs = extractDoubleQuotedCommandSubstitutions(inner, isPwsh, false);
+      if (subs.length > 0) out += subs.join(' ; ') + ' ';
+    }
+    last = s.end;
+  }
+  return out + body.slice(last);
+}
+
 export function evaluateRuleOnInvocations(invocations: readonly BodyInvocation[], body: string, ruleId: ShellBodyRuleId, isPwsh = false): boolean {
   switch (ruleId) {
     case 'watch':
-      return invocations.some((inv) => inv.base === 'watch');
+      return invocations.some((inv) => inv.base === 'watch' && !isPrePositionalWatchHelp(inv.args));
     case 'tail-follow':
       return invocations.some((inv) => inv.base === 'tail' && hasTailFollowFlag(inv.args));
     case 'journalctl-follow':
@@ -381,7 +313,7 @@ export function evaluateRuleOnInvocations(invocations: readonly BodyInvocation[]
     case 'node-watch':
       return invocations.some((inv) => NODE_WATCH_BASES.has(inv.base) && hasActiveNodeWatchFlag(inv.base, inv.args));
     case 'watch-tool':
-      return invocations.some((inv) => inv.base === 'nodemon' || inv.base === 'ts-node-dev');
+      return invocations.some((inv) => (inv.base === 'nodemon' || inv.base === 'ts-node-dev') && !isPrePositionalWatchHelp(inv.args));
     case 'tsx-watch':
       return invocations.some((inv) => {
         if (isTsxOrVitestWatch(inv.base, inv.args)) return true;
@@ -400,10 +332,13 @@ export function evaluateRuleOnInvocations(invocations: readonly BodyInvocation[]
       return invocations.some((inv) => inv.base === 'pause');
     case 'pwsh-no-exit':
       return invocations.some((inv) => PWSH_BASES.has(inv.base) && parsePwshShellInvocation(inv.args).hasNoExit);
-    case 'pwsh-ui':
-      return invocations.some((inv) => PWSH_UI_CMDLETS_LOWER.has(inv.base))
-        || PWSH_PROMPT_FOR_CHOICE_RE.test(body)
-        || (isPwsh ? PWSH_UI_TOKEN_RE.test(body) : PWSH_UI_STMT_RE.test(body));
+    case 'pwsh-ui': {
+      if (invocations.some((inv) => PWSH_UI_CMDLETS_LOWER.has(inv.base))) return true;
+      const codeOnly = (PWSH_PROMPT_FOR_CHOICE_RE.test(body) || PWSH_UI_STMT_RE.test(body))
+        ? maskNonCodeSpansForPwshUi(body, isPwsh)
+        : '';
+      return codeOnly.length > 0 && (PWSH_PROMPT_FOR_CHOICE_RE.test(codeOnly) || PWSH_UI_STMT_RE.test(codeOnly));
+    }
     case 'inline-shell':
       return invocations.some(isInlineShellInvocation);
     case 'implicit-pwsh':
@@ -438,19 +373,9 @@ export function createInteractiveMatcher(replBaseSet: ReadonlySet<string>): Shel
   };
 }
 
-const INTERACTIVE_SHORT_I_FAST_RE = /(?:^|[\s;|&(])-[a-hj-zA-Z]*i/;
+const INTERACTIVE_SHORT_I_FAST_RE = /(?:^|[\s;|&('"\\{`])-[a-hj-zA-Z]*i/;
 const INTERACTIVE_LONG_FAST_RE = /--(?:interactive|inspect|debug[_-]port)|(?:-[a-zA-Z]*m|\b)pdb\b/i;
 const NODE_INSPECT_FAST_RE = /\binspect\b/i;
-const INVOCATION_PM_CACHE = new WeakMap<BodyInvocation, PmDelegationResult | null>();
-
-function getCachedPmDelegation(inv: BodyInvocation): PmDelegationResult | null {
-  if (!PM_WRAPPER_BASES.has(inv.base)) return null;
-  let cached = INVOCATION_PM_CACHE.get(inv);
-  if (cached !== undefined) return cached;
-  cached = inspectPmWrapperTokens(inv.base, inv.args, true);
-  INVOCATION_PM_CACHE.set(inv, cached);
-  return cached;
-}
 
 export function findInteractiveOrInspectInBody(body: string, replBaseSet: ReadonlySet<string>, isPwsh = false, resolveInvocations: (text: string, pwsh: boolean) => readonly BodyInvocation[] = collectBodyInvocations): string | null {
   const checkFlag = INTERACTIVE_SHORT_I_FAST_RE.test(body) || INTERACTIVE_LONG_FAST_RE.test(body);

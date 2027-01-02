@@ -56,11 +56,12 @@ function buildEvalPathContext(
   allowDirs: boolean,
   cache: PathProbeCache,
 ): EvalPathContext {
+  const hostCwd = normalizeMntPathForHost(cwd);
   const isWslPath = target === 'wsl2' || EVAL_POSIX_MNT_RE.test(rawFilePath);
   const isWindowsDrivePath = EVAL_WIN_DRIVE_RE.test(rawFilePath);
   const wslNormalized = isWslPath ? normalizeMntPathForHost(rawFilePath) : rawFilePath;
-  const resolvedPath = path.isAbsolute(wslNormalized) ? path.normalize(wslNormalized) : path.resolve(cwd, wslNormalized);
-  return { rawFilePath, resolvedPath, isWslPath, isWindowsDrivePath, target, allowDirs, cwd, cache };
+  const resolvedPath = path.isAbsolute(wslNormalized) ? path.normalize(wslNormalized) : path.resolve(hostCwd, wslNormalized);
+  return { rawFilePath, resolvedPath, isWslPath, isWindowsDrivePath, target, allowDirs, cwd: hostCwd, cache };
 }
 
 function toWslOrDisplay(absPath: string, display: string, ctx: EvalPathContext, slashSource: string): string {
@@ -160,6 +161,7 @@ function healEvalWslFallback(ctx: EvalPathContext): string | null {
   return null;
 }
 
+// [INVARIANT]: `normalizedOnly: true` marks existing-path/WSL fallbacks (skipping `isDisallowedNodeEvalHeal`).
 export interface EvalPathHealResult {
   healed: string;
   normalizedOnly: boolean;
@@ -189,7 +191,7 @@ export function healSingleEvalPathResult(filePath: string, allowDirs: boolean, c
     rawFilePath.includes('$') ||
     rawFilePath.includes('*') ||
     rawFilePath.includes('?') ||
-    isPosixSystemPath(rawFilePath) ||
+    (process.platform === 'win32' && isPosixSystemPath(rawFilePath)) ||
     hasUnsafeWin32PathSyntax(rawFilePath)
   ) {
     return null;
@@ -205,9 +207,10 @@ export function healSingleEvalPathResult(filePath: string, allowDirs: boolean, c
   const healed = healEvalBarrel(ctx)
     ?? healEvalAddedExtension(ctx)
     ?? healEvalSwappedExtension(ctx)
-    ?? healEvalNeighbor(ctx)
-    ?? healEvalWslFallback(ctx);
-  return healed === null ? null : { healed, normalizedOnly: false };
+    ?? healEvalNeighbor(ctx);
+  if (healed !== null) return { healed, normalizedOnly: false };
+  const fallback = healEvalWslFallback(ctx);
+  return fallback === null ? null : { healed: fallback, normalizedOnly: true };
 }
 
 export function healSingleEvalPath(filePath: string, allowDirs: boolean, cwd: string, target?: HealTarget, preCache?: PathProbeCache): string | null {

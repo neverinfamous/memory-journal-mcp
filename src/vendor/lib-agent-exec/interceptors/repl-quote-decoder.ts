@@ -16,7 +16,7 @@ import {
   unescapeDoubleQuotedInner,
 } from '../shell-ir/shell-subst.js';
 import { PM_WRAPPER_BASES } from '../argv/tool-specs.js';
-import { scanGluedHerestringTail as scanGluedHerestringTailBase, splitUnquotedShellSegments, tokenizeShellSegment } from './repl-ansi-c-decoder.js';
+import { isPosixShellHeredocHeader, scanGluedHerestringTail as scanGluedHerestringTailBase, splitUnquotedShellSegments, tokenizeShellSegment } from './repl-ansi-c-decoder.js';
 import type { PreHereCacheEntry } from './repl-runtime-parsers.js';
 
 export type CodeSpan = { start: number; end: number; isHeredoc?: boolean };
@@ -190,9 +190,9 @@ export function flushEvalParts(evalParts: string[] | null, tail: string, nestedB
   return null;
 }
 
-export const PM_CALL_PREFIX_RE = /(?:^|\s)(?:--call=?|-[a-bd-oq-zA-Z]*c=?)\s*$/;
+export const PM_CALL_PREFIX_RE = /(?:^|\s)(?:--call=?|-[a-bd-oq-zABDEGHIJKLMNOPQRSTUVWXYZ]*c=?)\s*$/;
 export const PM_DOUBLE_DASH_RE = /(?:^|\s)--(?:\s|$)/;
-const PM_CALL_TAIL_RE = /(?:^|\s)(?:--call(?:=|\s+)|-[a-bd-oq-zA-Z]*c(?:=|\s+))/g;
+const PM_CALL_TAIL_RE = /(?:^|\s)(?:--call(?:=|\s+)|-[a-bd-oq-zABDEGHIJKLMNOPQRSTUVWXYZ]*c(?:=|\s+))/g;
 
 export function rewritePmEvalTail(tail: string): { text: string; sawDoubleDash: boolean } {
   const dd = PM_DOUBLE_DASH_RE.exec(tail);
@@ -277,7 +277,24 @@ export function collectUnquotedHeredocSubsts(body: string, precomputedHeredocs?:
   return out;
 }
 
-/** [INTENT]: Compute or repair non-code quote/comment/heredoc spans for shell body scanning in a single pass. */
+/** [INTENT]: Extract POSIX heredoc bodies fed directly to a shell without `-c` (e.g. `bash <<'EOF'`). */
+export function collectShellHeredocBodies(body: string, precomputedHeredocs?: readonly HeredocSpan[]): string[] {
+  if (!body.includes('<<')) return [];
+  const heredocs = precomputedHeredocs ?? scanPosixHeredocSpans(body);
+  if (heredocs.length === 0) return [];
+  const out: string[] = [];
+  for (const hd of heredocs) {
+    const lineStart = body.lastIndexOf('\n', Math.max(0, hd.start - 2));
+    const header = body.slice(lineStart === -1 ? 0 : lineStart + 1, hd.start);
+    if (isPosixShellHeredocHeader(header)) {
+      const text = body.slice(hd.start, hd.bodyEnd).trim();
+      if (text.length > 0) out.push(text);
+    }
+  }
+  return out;
+}
+
+/** [SIDE-EFFECT]: Computes or repairs non-code quote/comment/heredoc spans in one pass, populating `outHeredocs.value` only when `precomputedSpans` is omitted and `!isPwsh && body.includes('<<')`. */
 export function resolveShellBodySpans(
   body: string,
   isPwsh: boolean,

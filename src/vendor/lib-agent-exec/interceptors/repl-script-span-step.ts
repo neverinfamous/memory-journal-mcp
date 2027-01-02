@@ -53,7 +53,7 @@ import {
 
 const PWSH_LAST_TOK_RE = /^(?:pwsh|powershell)(?:\.exe)?$/i;
 
-// [INTENT]: Rewrite package-manager wrapper flags inside pending eval tails while stopping after `--`.
+// [INTENT]: Rewrite package-manager wrapper flags inside pending eval tails while stopping after `--`. [SIDE-EFFECT]: Clears ctx.segIsPmCall when `--` is seen.
 export function normalizePmEvalTail(ctx: SpanScanCtx, tail: string): string {
   if (ctx.evalParts === null || !ctx.segIsPmCall) return tail;
   const res = rewritePmEvalTail(tail);
@@ -144,7 +144,7 @@ function emitPlainQuotedSpan(
     );
   const inUnclosedParam = curGluedTok.lastIndexOf('${') > curGluedTok.lastIndexOf('}');
   if (canUnwrap) {
-    if (!ctx.sanitizedOnly && quote === '"' && (rawInner.includes('$(') || rawInner.includes('`'))) pushDoubleQuotedSubsts(ctx, rawInner);
+    if (!ctx.sanitizedOnly && quote === '"' && (rawInner.includes('$(') || (!ctx.isPwsh && rawInner.includes('`')))) pushDoubleQuotedSubsts(ctx, rawInner);
     const lead = !ctx.segEndsWithWs && ctx.segTokens.length > 0 ? '' : ' ';
     const nextChar = span.end < ctx.body.length ? ctx.body[span.end] : undefined;
     const inParamExp = nextChar === '}' && inUnclosedParam;
@@ -168,7 +168,7 @@ function emitPlainQuotedSpan(
   if (!ctx.sanitizedOnly) {
     if (quote === '`' && rawInner.trim().length > 0) ctx.nestedBodies.push(rawInner);
     else {
-      if (quote === '"' && (rawInner.includes('$(') || rawInner.includes('`'))) pushDoubleQuotedSubsts(ctx, rawInner);
+      if (quote === '"' && (rawInner.includes('$(') || (!ctx.isPwsh && rawInner.includes('`')))) pushDoubleQuotedSubsts(ctx, rawInner);
       if (!ctx.isPwsh && inUnclosedParam && isSingleOrDouble && (candInner.includes('\n') || candInner.includes('\r'))) {
         ctx.nestedBodies.push(quote === '"' ? decodeShellQuoteSpan(quote, false, rawInner) : candInner);
       }
@@ -209,6 +209,25 @@ function scanPlainRange(ctx: SpanScanCtx, rangeStart: number, rangeEnd: number):
   return delimIdx;
 }
 
+function stepPwshSubstParen(ch: string, top: { parenDepth: number }): { action: 'close' | 'handled' | 'none'; nextIdx?: number } {
+  if (ch === '(') { top.parenDepth++; return { action: 'handled' }; }
+  if (ch === ')') {
+    if (top.parenDepth > 0) { top.parenDepth--; return { action: 'handled' }; }
+    return { action: 'close' };
+  }
+  return { action: 'none' };
+}
+
+function closeSubstFrameAt(ctx: SpanScanCtx, cursor: number, k: number): void {
+  const innerDelimIdx = k > cursor ? scanPlainRange(ctx, cursor, k) : -1;
+  if (!ctx.sanitizedOnly) {
+    const evalTail = ctx.evalParts !== null && innerDelimIdx === -1 && k > cursor ? normalizePmEvalTail(ctx, ctx.body.slice(cursor, k)) : '';
+    flushPendingNested(ctx.evalParts, ctx.gluedNestedOpen, evalTail, ctx.nestedBodies, false, ctx.gluedNestedIdx);
+  }
+  const popped = ctx.substStack.pop();
+  if (popped !== undefined) restoreSubstFrame(ctx, popped);
+}
+
 function processPlainSegmentPrefix(ctx: SpanScanCtx, plainStart: number, effStart: number, rawPlain: string): { delimIdx: number; tailPrefixStart: number } {
   const hasSubstChar = ctx.substStack.length > 0 || rawPlain.includes('$(') || (!ctx.isPwsh && (rawPlain.includes('<(') || rawPlain.includes('>(')));
   if (!hasSubstChar) {
@@ -232,17 +251,9 @@ function processPlainSegmentPrefix(ctx: SpanScanCtx, plainStart: number, effStar
     }
     const top = ctx.substStack[ctx.substStack.length - 1];
     if (top === undefined) continue;
-    const stepRes = !ctx.isPwsh
-      ? stepSubstCaseChar(ctx.body, tailStart, k, top)
-      : (ch === '(' ? (top.parenDepth++, { action: 'handled' as const }) : (ch === ')' ? (top.parenDepth > 0 ? (top.parenDepth--, { action: 'handled' as const }) : { action: 'close' as const }) : { action: 'none' as const }));
+    const stepRes = !ctx.isPwsh ? stepSubstCaseChar(ctx.body, tailStart, k, top) : stepPwshSubstParen(ch, top);
     if (stepRes.action === 'close') {
-      const innerDelimIdx = k > cursor ? scanPlainRange(ctx, cursor, k) : -1;
-      if (!ctx.sanitizedOnly) {
-        const evalTail = ctx.evalParts !== null && innerDelimIdx === -1 && k > cursor ? normalizePmEvalTail(ctx, ctx.body.slice(cursor, k)) : '';
-        flushPendingNested(ctx.evalParts, ctx.gluedNestedOpen, evalTail, ctx.nestedBodies, false, ctx.gluedNestedIdx);
-      }
-      const popped = ctx.substStack.pop();
-      if (popped !== undefined) restoreSubstFrame(ctx, popped);
+      closeSubstFrameAt(ctx, cursor, k);
       cursor = k + 1; tailStart = k + 1; delimIdx = -1;
     } else if (stepRes.nextIdx !== undefined) {
       k = stepRes.nextIdx;
@@ -257,7 +268,7 @@ function handleEvalOrGluedSpan(
   rawInner: string, effPlain: string, effStart: number, tailPrefixStart: number,
 ): boolean {
   if (ctx.segIsEval || ctx.evalParts !== null) {
-    if (quote === '"' && (rawInner.includes('$(') || rawInner.includes('`'))) pushDoubleQuotedSubsts(ctx, rawInner);
+    if (quote === '"' && (rawInner.includes('$(') || (!ctx.isPwsh && rawInner.includes('`')))) pushDoubleQuotedSubsts(ctx, rawInner);
     const prefixPart = ctx.evalParts !== null && tailPrefixStart === ctx.last ? effPlain : ctx.body.slice(tailPrefixStart, effStart);
     const decodedSpan = decodeShellQuoteSpan(quote, isAnsiC, rawInner, ctx.isPwsh);
     if (ctx.evalParts !== null && ctx.segIsPmCall) {
@@ -335,7 +346,10 @@ export function stepQuoteSpan(ctx: SpanScanCtx, span: CodeSpan): void {
   const hasClosed = span.end - span.start >= 2 && ctx.body[span.end - 1] === quote;
   const rawInner = ctx.body.slice(span.start + 1, hasClosed ? span.end - 1 : ctx.body.length);
   const isSingleOrDouble = quote === '"' || quote === "'";
-  if (isSingleOrDouble && !ctx.sanitizedOnly && handleEvalOrGluedSpan(ctx, span, quote, isAnsiC, rawInner, effPlain, effStart, tailPrefixStart)) return;
+  if (isSingleOrDouble && !ctx.sanitizedOnly && handleEvalOrGluedSpan(ctx, span, quote, isAnsiC, rawInner, effPlain, effStart, tailPrefixStart)) {
+    advanceSubstFrameAfterSpan(ctx);
+    return;
+  }
   if (isSingleOrDouble && span.start < ctx.herestrWordEnd && ctx.herestrGluedActive) {
     if (!ctx.sanitizedOnly) {
       if (quote === '"' && (rawInner.includes('$(') || (!ctx.isPwsh && rawInner.includes('`')))) pushDoubleQuotedSubsts(ctx, rawInner);
@@ -345,6 +359,7 @@ export function stepQuoteSpan(ctx: SpanScanCtx, span: CodeSpan): void {
     }
     ctx.sanitizedParts.push(makeSpaces(span.end - span.start));
     ctx.segEndsWithWs = true; ctx.last = span.end;
+    advanceSubstFrameAfterSpan(ctx);
     return;
   }
   const candInner = isSingleOrDouble && isAnsiC ? decodeAnsiCString(rawInner) : rawInner;

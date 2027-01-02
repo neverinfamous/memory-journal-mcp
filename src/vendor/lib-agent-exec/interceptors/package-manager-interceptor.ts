@@ -2,83 +2,30 @@
 import path from 'node:path';
 import { classifyShortInlineFlag } from '../argv/shell-cli-parsers.js';
 import { PM_RUNNER_DIR_FLAGS, normalizeToolBasename } from '../argv/tool-specs.js';
+import { trySwapCommitBundleToNode } from '../commit-runtime-swap.js';
 import { normalizeStandaloneCommitEntrypointArgs } from '../commit-script-resolver.js';
-import { convertToWindowsPath } from '../command-utils.js';
+import { WSL_MNT_DRIVE_RE, convertToWindowsPath } from '../command-utils.js';
 import { AUTONOMOUS_HEALING_MSG } from '../utils.js';
+import { getCaseAwareEnvValue } from './git-add-broad-scan.js';
 import { type ExecutionContext } from './types.js';
 import { resolvePackageProjectDir, rewriteJsPackageManager, stripScopedInteractiveFlags } from './package-manager-js-rewrites.js';
 import { applyPackageManagerTimeouts, isDlxPackageResolution } from './package-manager-timeouts.js';
 import {
+  findDlxTargetIndex,
   guardCorePmDelegateCallAndShellArgs, healMissingAgentScriptArgs, normalizeSearchPackageSpec,
   rewriteToolBinary, rewriteTsxInvocation, splitJoinedTestTargetArgs,
   translateNativeOrDlxTool, translateNativeOrMcpTarget, tryAccelerateCommitForPm,
 } from './package-manager-tool-rewrites.js';
-import { PNPM_SHELL_MODE_FLAGS, guardPmCallFlagValues, guardShellBodySearchExecFlags } from './system-eval-aliases.js';
+import { PNPM_SHELL_MODE_FLAGS, guardPmCallFlagValues, guardPnpmShellModeSlice } from './system-eval-aliases.js';
 import { nestedAgentExec } from './system-timeout-flags.js';
-import { PKG_VALUE_FLAGS, isPmArgConsumingNext } from './utils.js';
+import { PKG_VALUE_FLAGS, exitBlockedInterceptor, isPmArgConsumingNext } from './utils.js';
+import { applySystemPackageFlags, hasPreDashArg, insertFlagAtLimit, syncPmPayloadArgs } from './package-manager-system-flags.js';
 import { ANSI_RESET, ANSI_WARN } from '../ansi.js';
 
 const CORE_JS_PM_CMDS = new Set(['npm', 'npm.cmd', 'npm.exe', 'pnpm', 'pnpm.cmd', 'pnpm.exe', 'yarn', 'yarn.cmd', 'yarn.exe', 'bun', 'bun.cmd', 'bun.exe']);
 const RUNNER_CMDS = new Set(['npx', 'npx.cmd', 'npx.exe', 'pnpx', 'pnpx.cmd', 'pnpx.exe', 'bunx', 'bunx.cmd', 'bunx.exe']);
 const ALL_JS_PM_CMDS = new Set([...CORE_JS_PM_CMDS, ...RUNNER_CMDS]);
 
-function syncPmPayloadArgs(ctx: ExecutionContext, args: string[]): void {
-  if ('command' in ctx.payload) ctx.payload.args = args;
-}
-
-const PIP_VALUE_FLAGS = new Set([
-  '--timeout', '--cache-dir', '-c', '--constraint', '-i', '--index-url', '--extra-index-url',
-  '--proxy', '--cert', '--client-cert', '--trusted-host', '-r', '--requirement', '-e', '--editable', '-t', '--target',
-  '--python', '--exists-action', '--log', '--config-file',
-]);
-const PYTHON_PRE_MODULE_VALUE_FLAGS = new Set(['-W', '-X', '--check-hash-based-pycs']);
-
-function resolvePipAfterM(rest: string, nextArg: string | undefined, idx: number): number {
-  if (rest.length > 0) return rest === 'pip' ? idx + 1 : -1;
-  return nextArg === 'pip' ? idx + 2 : -1;
-}
-
-function findPythonPipStartIndex(args: readonly string[]): number {
-  for (let i = 0; i < args.length; i++) {
-    const a = args[i];
-    if (a === undefined || a === '--') return -1;
-    if (PYTHON_PRE_MODULE_VALUE_FLAGS.has(a)) { i++; continue; }
-    if (a.startsWith('--')) continue;
-    if (!a.startsWith('-')) return -1;
-    for (let j = 1; j < a.length; j++) {
-      const ch = a[j] ?? '';
-      if (ch === 'c') return -1;
-      if (ch === 'W' || ch === 'X') {
-        if (j === a.length - 1) i++;
-        break;
-      }
-      if (ch === 'm') return resolvePipAfterM(a.slice(j + 1), args[i + 1], i);
-    }
-  }
-  return -1;
-}
-
-function pushFlagBeforeDoubleDash(args: string[], flag: string): void {
-  const ddIdx = args.indexOf('--');
-  if (ddIdx !== -1) args.splice(ddIdx, 0, flag);
-  else args.push(flag);
-}
-
-function findPipSubcommand(pipArgs: readonly string[]): string | undefined {
-  for (let i = 0; i < pipArgs.length; i++) {
-    const a = pipArgs[i];
-    if (a === undefined || a === '--') break;
-    if (PIP_VALUE_FLAGS.has(a)) { i++; continue; }
-    if (a.startsWith('-')) continue;
-    return a;
-  }
-  return undefined;
-}
-
-const CONDA_INTERACTIVE_SUBCMDS: ReadonlySet<string> = new Set(['install', 'create', 'update', 'upgrade', 'remove', 'uninstall']);
-const PYTHON_CLI_SET: ReadonlySet<string> = new Set(['python', 'python.exe', 'python3', 'python3.exe']);
-const PIP_CLI_SET: ReadonlySet<string> = new Set(['pip', 'pip3', 'pip.exe', 'pip3.exe']);
-const CONDA_CLI_SET: ReadonlySet<string> = new Set(['conda', 'conda.exe', 'mamba', 'mamba.exe']);
 const PM_INIT_CREATE_SET: ReadonlySet<string> = new Set(['init', 'create']);
 const PM_INSTALL_UPGRADE_SET: ReadonlySet<string> = new Set(['install', 'add', 'update', 'upgrade']);
 const PM_PKG_RESOLUTION_SET: ReadonlySet<string> = new Set(['install', 'i', 'ci', 'add', 'update', 'up', 'upgrade', 'dedupe']);
@@ -86,78 +33,7 @@ const PM_PUBLISH_AUTH_SET: ReadonlySet<string> = new Set(['login', 'adduser', 'p
 
 const BUN_TEST_REL_PATH_RE = /^\.[a-zA-Z0-9_].*[/\\]/;
 
-function hasPreDashArg(args: readonly string[], limit: number, a1: string, a2?: string): boolean {
-  for (let i = 0; i < limit; i++) {
-    const a = args[i];
-    if (a === a1 || (a2 !== undefined && a === a2)) return true;
-  }
-  return false;
-}
-
-function insertFlagAtLimit(args: string[], ddIdx: number, flag: string): number {
-  if (ddIdx === -1) { args.push(flag); return -1; }
-  args.splice(ddIdx, 0, flag);
-  return ddIdx + 1;
-}
-
-function ensureSystemPreDashFlag(ctx: ExecutionContext, args: string[], ddIdx: number, flag: string, banner: string, altFlag?: string): void {
-  if (hasPreDashArg(args, ddIdx === -1 ? args.length : ddIdx, flag, altFlag)) return;
-  insertFlagAtLimit(args, ddIdx, flag);
-  syncPmPayloadArgs(ctx, args);
-  console.error(banner);
-}
-
-function applySystemPackageFlags(ctx: ExecutionContext, cmdBasename: string, args: string[], envOverrides: Record<string, string>): void {
-  if (cmdBasename === 'apt' || cmdBasename === 'apt-get') {
-    const ddIdx = args.indexOf('--');
-    envOverrides['DEBIAN_FRONTEND'] = 'noninteractive';
-    if (!hasPreDashArg(args, ddIdx === -1 ? args.length : ddIdx, '-y', '--yes')) {
-      args.unshift('-y');
-      syncPmPayloadArgs(ctx, args);
-      console.error(`\n${ANSI_WARN}   🛠️ AUTONOMOUS HEALING: Automatically injecting '-y' into apt/apt-get command to prevent prompt hanging... (Frictionless Recovery)${ANSI_RESET}`);
-    }
-    return;
-  }
-  if (cmdBasename === 'apk') {
-    const ddIdx = args.indexOf('--');
-    if (hasPreDashArg(args, ddIdx === -1 ? args.length : ddIdx, 'add', 'del')) {
-      ensureSystemPreDashFlag(ctx, args, ddIdx, '--no-interactive', `\n${ANSI_WARN}   🛠️ AUTONOMOUS HEALING: Automatically injecting '--no-interactive' into apk command... (Frictionless Recovery)${ANSI_RESET}`);
-    }
-    return;
-  }
-  if (cmdBasename === 'pacman' || cmdBasename === 'pacman.exe') {
-    ensureSystemPreDashFlag(ctx, args, args.indexOf('--'), '--noconfirm', `\n${ANSI_WARN}   🛠️ AUTONOMOUS HEALING: Automatically injecting '--noconfirm' into pacman command... (Frictionless Recovery)${ANSI_RESET}`);
-    return;
-  }
-  if (cmdBasename === 'yum' || cmdBasename === 'dnf') {
-    ensureSystemPreDashFlag(ctx, args, args.indexOf('--'), '-y', `\n${ANSI_WARN}   🛠️ AUTONOMOUS HEALING: Automatically injecting '-y' into ${cmdBasename} command... (Frictionless Recovery)${ANSI_RESET}`);
-    return;
-  }
-  if (CONDA_CLI_SET.has(cmdBasename)) {
-    const ddIdx = args.indexOf('--');
-    if (!hasPreDashArg(args, ddIdx === -1 ? args.length : ddIdx, '-y', '--yes')) {
-      const subCmd = getCorePmPositionals(cmdBasename, args).positionals[0];
-      if (subCmd !== undefined && CONDA_INTERACTIVE_SUBCMDS.has(subCmd)) {
-        ensureSystemPreDashFlag(ctx, args, ddIdx, '-y', `\n${ANSI_WARN}   🛠️ AUTONOMOUS HEALING: Automatically injecting '-y' into ${cmdBasename} ${subCmd} command to prevent prompt hanging... (Frictionless Recovery)${ANSI_RESET}`);
-      }
-    }
-    return;
-  }
-  const isPythonCmd = PYTHON_CLI_SET.has(cmdBasename);
-  const pipStartIdx = isPythonCmd ? findPythonPipStartIndex(args) : -1;
-  const isPythonPip = pipStartIdx !== -1;
-  if (PIP_CLI_SET.has(cmdBasename) || isPythonPip) {
-    const pipArgs = isPythonPip ? args.slice(pipStartIdx) : args;
-    const pipDdIdx = pipArgs.indexOf('--');
-    if (findPipSubcommand(pipArgs) === 'uninstall' && !hasPreDashArg(pipArgs, pipDdIdx === -1 ? pipArgs.length : pipDdIdx, '-y', '--yes')) {
-      pushFlagBeforeDoubleDash(args, '-y');
-      syncPmPayloadArgs(ctx, args);
-      console.error(`\n${ANSI_WARN}   🛠️ AUTONOMOUS HEALING: Automatically injecting '-y' into pip uninstall to prevent prompt hanging... (Frictionless Recovery)${ANSI_RESET}`);
-    }
-  }
-}
-
-const BUN_TEST_VALUE_FLAGS = new Set(['-e', '--eval', '-p', '--print', '-t', '--test-name-pattern', '--timeout', '--rerun-each', '--bail', '--max-concurrency', '--preload', '-r']);
+const BUN_TEST_VALUE_FLAGS = new Set(['-e', '--eval', '-p', '--print', '-t', '--test-name-pattern', '--timeout', '--rerun-each', '--bail', '--max-concurrency', '--preload', '-r', '--cwd']);
 
 function normalizeBunTestDotSlashPaths(ctx: ExecutionContext, cmdBasename: string, args: string[]): void {
   if (!cmdBasename.startsWith('bun')) return;
@@ -220,36 +96,27 @@ function resolveInitialCorePmPositionals(
   if (!rawCmd.startsWith('npm') && !isYarn && !isPnpm) return getCorePmPositionals(rawCmd, args, origIsBun);
   if (!argsMutated) return { positionals: rewrittenNonFlagArgs, firstPosIdx: rewrittenFirstPosIdx };
   const rewrittenCmd = rewrittenFirstPosIdx >= 0 ? args[rewrittenFirstPosIdx] : undefined;
-  return rewrittenNonFlagArgs.length > 0 && rewrittenCmd !== undefined
-    ? { positionals: [rewrittenCmd, ...rewrittenNonFlagArgs.slice(1)], firstPosIdx: rewrittenFirstPosIdx }
-    : getCorePmPositionals(rawCmd, args, origIsBun);
+  if (rewrittenNonFlagArgs.length === 0 || rewrittenCmd === undefined) {
+    return getCorePmPositionals(rawCmd, args, origIsBun);
+  }
+  if (rewrittenCmd === 'run' && rewrittenNonFlagArgs[0] === 'test' && args[rewrittenFirstPosIdx + 1] === 'test') {
+    return { positionals: ['run', ...rewrittenNonFlagArgs], firstPosIdx: rewrittenFirstPosIdx };
+  }
+  return { positionals: [rewrittenCmd, ...rewrittenNonFlagArgs.slice(1)], firstPosIdx: rewrittenFirstPosIdx };
 }
 
-function handleCoreJsPm(
+const LOCKFILE_MUTATING_PM_SUBCMDS: ReadonlySet<string> = new Set(['install', 'i', 'add', 'update', 'up', 'upgrade', 'remove', 'rm', 'uninstall', 'un', 'link', 'unlink']);
+
+function applyCoreJsPmSubcmdGuards(
   ctx: ExecutionContext,
-  rawCmd: string,
+  cmdBasename: string,
   args: string[],
-  projectDir: string,
-  preResolvedHostDir?: string,
-  isAgentExecSelfCall = false,
-): void {
-  const { cmdBasename, isYarn, isPnpm, hostEffectiveDir, nonFlagArgs: rewrittenNonFlagArgs, firstPosIdx: rewrittenFirstPosIdx, argsMutated } = rewriteJsPackageManager(ctx, rawCmd, args, projectDir, preResolvedHostDir);
-  ctx.envOverrides['CI'] = '1';
-  ctx.envOverrides['PNPM_INTERACTIVE'] = 'false';
-
-  const origIsBun = !(rawCmd.startsWith('npm') || isYarn || isPnpm) && cmdBasename.startsWith('bun');
-  const isYarnOrPnpm = isYarn || isPnpm || cmdBasename.includes('yarn') || cmdBasename.includes('pnpm') || cmdBasename.startsWith('bun');
-  const { positionals: initialPositionals, firstPosIdx } = resolveInitialCorePmPositionals(rawCmd, args, isYarn, isPnpm, origIsBun, rewrittenNonFlagArgs, rewrittenFirstPosIdx, argsMutated);
-  stripScopedInteractiveFlags(args, cmdBasename, isYarnOrPnpm, ctx, initialPositionals);
-
-  const nonFlagArgs = initialPositionals;
-  const subCmd = nonFlagArgs[0];
-  const targetIdx = guardCorePmDelegateCallAndShellArgs(rawCmd, cmdBasename, args, subCmd, rewrittenNonFlagArgs[0], origIsBun, isPnpm, firstPosIdx);
-  if (translateNativeOrDlxTool(ctx, cmdBasename, args, subCmd, targetIdx !== -1 ? targetIdx : undefined)) return;
-
+  subCmd: string | undefined,
+  isAgentExecSelfCall: boolean,
+): boolean {
   if (subCmd === 'upgrade-interactive') {
     console.error(`\n${ANSI_WARN}   💡 AGENT HINT: 'yarn upgrade-interactive' is a TUI tool and will hang. Use 'yarn upgrade' instead.${ANSI_RESET}\n${AUTONOMOUS_HEALING_MSG}`);
-    process.exit(1);
+    exitBlockedInterceptor(1);
   }
   if (
     subCmd !== undefined &&
@@ -271,19 +138,52 @@ function handleCoreJsPm(
     if (!hasPreDashArg(args, limit, '--no-audit')) { insertFlagAtLimit(args, ddIdx, '--no-audit'); addedNpmFlag = true; }
     if (addedNpmFlag) syncPmPayloadArgs(ctx, args);
   }
-  if (isAgentExecSelfCall) return;
+  if (isAgentExecSelfCall) return false;
 
   if (subCmd !== undefined && PM_PUBLISH_AUTH_SET.has(subCmd)) {
     const envObj = ctx.payload.env;
-    const hasPublishToken = Boolean(envObj?.['NPM_TOKEN'] || envObj?.['NODE_AUTH_TOKEN'] || process.env['NPM_TOKEN'] || process.env['NODE_AUTH_TOKEN']);
-    if (!(subCmd === 'publish' && hasPublishToken)) {
+    const hasPublishToken = Boolean(
+      (getCaseAwareEnvValue(envObj, 'NPM_TOKEN') ?? process.env['NPM_TOKEN']) ||
+      (getCaseAwareEnvValue(envObj, 'NODE_AUTH_TOKEN') ?? process.env['NODE_AUTH_TOKEN']),
+    );
+    const publishDd = args.indexOf('--');
+    // [INVARIANT]: `--dry-run` never prompts for OTP/auth, so it is allowed without a publish token.
+    const isDryRunPublish = subCmd === 'publish' && (publishDd === -1 ? args : args.slice(0, publishDd)).includes('--dry-run');
+    if (!(subCmd === 'publish' && (hasPublishToken || isDryRunPublish))) {
       console.error(`\n${ANSI_WARN}   💡 AGENT HINT: '${cmdBasename} ${subCmd}' may be highly interactive (e.g., OTP prompts, auth) and will hang. Please configure token-based authentication non-interactively.${ANSI_RESET}\n${AUTONOMOUS_HEALING_MSG}`);
-      process.exit(1);
+      exitBlockedInterceptor(1);
     }
   }
+  return true;
+}
+
+function handleCoreJsPm(
+  ctx: ExecutionContext,
+  rawCmd: string,
+  args: string[],
+  projectDir: string,
+  preResolvedHostDir?: string,
+  isAgentExecSelfCall = false,
+): void {
+  const { cmdBasename, isYarn, isPnpm, hostEffectiveDir, nonFlagArgs: rewrittenNonFlagArgs, firstPosIdx: rewrittenFirstPosIdx, argsMutated } = rewriteJsPackageManager(ctx, rawCmd, args, projectDir, preResolvedHostDir);
+  ctx.envOverrides['PNPM_INTERACTIVE'] = 'false';
+
+  const origIsBun = !(rawCmd.startsWith('npm') || isYarn || isPnpm) && cmdBasename.startsWith('bun');
+  const isYarnOrPnpm = isYarn || isPnpm || cmdBasename.includes('yarn') || cmdBasename.includes('pnpm') || cmdBasename.startsWith('bun');
+  const { positionals: initialPositionals, firstPosIdx } = resolveInitialCorePmPositionals(rawCmd, args, isYarn, isPnpm, origIsBun, rewrittenNonFlagArgs, rewrittenFirstPosIdx, argsMutated);
+  stripScopedInteractiveFlags(args, cmdBasename, isYarnOrPnpm, ctx, initialPositionals);
+
+  const nonFlagArgs = initialPositionals;
+  const subCmd = nonFlagArgs[0];
+  // [INVARIANT]: `CI=1` makes pnpm/yarn-berry installs frozen-by-default; mutating dependency commands must be allowed to update the lockfile.
+  if (subCmd === undefined || !LOCKFILE_MUTATING_PM_SUBCMDS.has(subCmd)) ctx.envOverrides['CI'] = '1';
+  const targetIdx = guardCorePmDelegateCallAndShellArgs(rawCmd, cmdBasename, args, subCmd, rewrittenNonFlagArgs[0], origIsBun, isPnpm, firstPosIdx);
+  if (translateNativeOrDlxTool(ctx, cmdBasename, args, subCmd, targetIdx !== -1 ? targetIdx : undefined)) return;
+
+  if (!applyCoreJsPmSubcmdGuards(ctx, cmdBasename, args, subCmd, isAgentExecSelfCall)) return;
 
   if (hasTestRunnerInvocation(subCmd, nonFlagArgs)) {
-    splitJoinedTestTargetArgs(ctx, args);
+    splitJoinedTestTargetArgs(ctx, args, hostEffectiveDir);
     normalizeBunTestDotSlashPaths(ctx, cmdBasename, args);
   }
 
@@ -291,8 +191,10 @@ function handleCoreJsPm(
     ? subCmd
     : ((subCmd === 'exec' || subCmd === 'run') && (nonFlagArgs[1] === 'tsx' || nonFlagArgs[1] === 'ts-node') ? nonFlagArgs[1] : undefined);
   if (tsxBin !== undefined) {
-    const tsxIdx = firstPosIdx === -1 ? -1 : (args[firstPosIdx] === tsxBin ? firstPosIdx : args.indexOf(tsxBin, firstPosIdx + 1));
-    if (tsxIdx !== -1) rewriteTsxInvocation(ctx, tsxBin, args, tsxIdx + 1, hostEffectiveDir);
+    const tsxIdx = firstPosIdx === -1
+      ? -1
+      : (args[firstPosIdx] === tsxBin ? firstPosIdx : findDlxTargetIndex(args, firstPosIdx + 1, isPnpm, cmdBasename));
+    if (tsxIdx !== -1 && args[tsxIdx] === tsxBin) rewriteTsxInvocation(ctx, tsxBin, args, tsxIdx + 1, hostEffectiveDir);
   }
 
   const subCmdLower = subCmd !== undefined ? subCmd.toLowerCase() : (isYarn ? 'install' : '');
@@ -360,15 +262,21 @@ function collectPnpmCompatPrefixFlags(args: readonly string[], limitIdx: number)
       compat.push(a);
       continue;
     }
+    if (a.startsWith('-C') && a.length > 2 && a[2] !== '=') {
+      compat.push('-C', a.slice(2));
+      continue;
+    }
+    if (a.startsWith('-F') && a.length > 2 && a[2] !== '=') {
+      compat.push('-F', a.slice(2));
+      continue;
+    }
     if (RUNNER_VALUE_FLAGS.has(a)) { i++; }
   }
   return compat;
 }
 
-const MNT_DRIVE_RE = /^\/mnt\/[a-zA-Z](?:\/|$)/;
-
 function toHostFsPathIfWin32(p: string): string {
-  return process.platform === 'win32' && MNT_DRIVE_RE.test(p) ? convertToWindowsPath(p) : p;
+  return process.platform === 'win32' && WSL_MNT_DRIVE_RE.test(p) ? convertToWindowsPath(p) : p;
 }
 
 function findRunnerTargetIndex(args: readonly string[], isPnpx = false, cmdBasename = isPnpx ? 'pnpx' : 'npx'): number {
@@ -390,8 +298,13 @@ function findRunnerTargetIndex(args: readonly string[], isPnpx = false, cmdBasen
 function handleRunnerPm(ctx: ExecutionContext, cmdBasename: string, args: string[], projectDir: string, preResolvedHostDir?: string): void {
   const isPnpx = cmdBasename.startsWith('pnpx');
   const firstNonFlagIdx = findRunnerTargetIndex(args, isPnpx, cmdBasename);
-  if (isPnpx && firstNonFlagIdx !== -1 && args.slice(0, firstNonFlagIdx).some(f => PNPM_SHELL_MODE_FLAGS.has(f))) {
-    guardShellBodySearchExecFlags(args.slice(firstNonFlagIdx).join(' '));
+  if (isPnpx && firstNonFlagIdx !== -1) {
+    let hasShellMode = false;
+    for (let i = 0; i < firstNonFlagIdx; i++) {
+      const f = args[i];
+      if (f !== undefined && PNPM_SHELL_MODE_FLAGS.has(f)) { hasShellMode = true; break; }
+    }
+    if (hasShellMode) guardPnpmShellModeSlice(args.slice(firstNonFlagIdx));
   } else if (!isPnpx) {
     guardPmCallFlagValues(args, 0, firstNonFlagIdx === -1 ? args.length : firstNonFlagIdx, true, 0, cmdBasename.startsWith('npx') ? 'npx' : 'bunx');
   }
@@ -421,7 +334,7 @@ function handleRunnerPm(ctx: ExecutionContext, cmdBasename: string, args: string
     return;
   }
   ctx.envOverrides['CI'] = '1';
-  if (runnerTarget !== undefined && TEST_RUNNER_ARG_RE.test(runnerTarget)) splitJoinedTestTargetArgs(ctx, args);
+  if (runnerTarget !== undefined && TEST_RUNNER_ARG_RE.test(runnerTarget)) splitJoinedTestTargetArgs(ctx, args, preResolvedHostDir);
   const isRunnerPmResolution = isDlxPackageResolution(args, 0, PM_HELP_VALUE_FLAGS, CORE_PM_VALUE_FLAGS, PM_PKG_RESOLUTION_SET);
   applyPackageManagerTimeouts(ctx, cmdBasename, args, isRunnerPmResolution, undefined, 'exec', preResolvedHostDir);
   if (cmdBasename.startsWith('npx')) {
@@ -441,11 +354,11 @@ function handleRunnerPm(ctx: ExecutionContext, cmdBasename: string, args: string
 const ALL_PM_INTERCEPTOR_CMDS: ReadonlySet<string> = new Set([
   ...ALL_JS_PM_CMDS,
   'apt', 'apt-get', 'apk', 'pacman', 'pacman.exe', 'yum', 'dnf',
-  'conda', 'conda.exe', 'mamba', 'mamba.exe',
-  'pip', 'pip3', 'pip.exe', 'pip3.exe',
+  'conda', 'conda.exe', 'conda.bat', 'conda.cmd', 'mamba', 'mamba.exe', 'mamba.bat', 'mamba.cmd',
+  'pip', 'pip3', 'pip.exe', 'pip3.exe', 'pip.cmd', 'pip3.cmd',
   'python', 'python.exe', 'python3', 'python3.exe',
   'corepack', 'corepack.cmd', 'corepack.exe',
-  'uv', 'uv.exe', 'uvx', 'uvx.exe',
+  'uv', 'uv.exe', 'uv.cmd', 'uvx', 'uvx.exe', 'uvx.cmd',
 ]);
 
 const PM_AGENT_EXEC_RE = /agent-exec/i;
@@ -476,10 +389,15 @@ export function packageManagerInterceptor(ctx: ExecutionContext): void {
     const isPosixWslCwd = ctx.payload.target === 'wsl2' && baseCwdCandidate !== undefined && (baseCwdCandidate.startsWith('/') || baseCwdCandidate.startsWith('~'));
     const projectDir = baseCwdCandidate !== undefined ? (isPosixWslCwd ? baseCwdCandidate : path.resolve(toHostFsPathIfWin32(baseCwdCandidate))) : process.cwd();
     const hints = scanJsPmArgHints(args);
-    const targetProjectDir = hints.hasLeadingFlag ? toHostFsPathIfWin32(resolvePackageProjectDir(args, projectDir, cmdLower)) : toHostFsPathIfWin32(projectDir);
+    const baseHostProjectDir = toHostFsPathIfWin32(projectDir);
+    const targetProjectDir = hints.hasLeadingFlag ? toHostFsPathIfWin32(resolvePackageProjectDir(args, projectDir, cmdLower)) : baseHostProjectDir;
     const isAgentExecSelfCall = hints.hasAgentExec && nestedAgentExec(args, 0, cmdLower);
     if (!isAgentExecSelfCall && hints.hasAgentsScript) healMissingAgentScriptArgs(args, targetProjectDir, ctx.payload, cmdLower);
-    if (cmdLower.startsWith('bun') && hints.hasCommit) normalizeStandaloneCommitEntrypointArgs(args, targetProjectDir, ctx.payload.env);
+    if (cmdLower.startsWith('bun') && hints.hasCommit) {
+      // [INVARIANT]: Both helpers resolve pre-entry `--cwd` themselves; pass unshifted baseHostProjectDir so relative `--cwd` is never applied twice.
+      normalizeStandaloneCommitEntrypointArgs(args, baseHostProjectDir, ctx.payload.env, ctx.payload.target);
+      if (trySwapCommitBundleToNode(ctx, cmdLower, baseHostProjectDir)) return;
+    }
     if (!cmdLower.startsWith('bun') && hints.hasCommit && tryAccelerateCommitForPm(ctx, cmdLower, args, targetProjectDir)) return;
     if (hints.hasHelpOrVer && hasPackageManagerHelpFlag(args, cmdLower)) return;
     if (CORE_JS_PM_CMDS.has(cmdLower)) { handleCoreJsPm(ctx, cmdLower, args, projectDir, targetProjectDir, isAgentExecSelfCall); return; }
@@ -488,13 +406,13 @@ export function packageManagerInterceptor(ctx: ExecutionContext): void {
     return;
   }
 
-  applySystemPackageFlags(ctx, cmdLower, args, envOverrides);
+  applySystemPackageFlags(ctx, cmdLower, args, envOverrides, (c, cArgs) => getCorePmPositionals(c, cArgs).positionals[0]);
 
   if (cmdLower === 'corepack' || cmdLower === 'corepack.cmd' || cmdLower === 'corepack.exe') {
     envOverrides['COREPACK_ENABLE_DOWNLOAD_PROMPT'] = '0';
     envOverrides['COREPACK_ENABLE_STRICT'] = '0';
   }
-  if (cmdLower === 'uv' || cmdLower === 'uv.exe' || cmdLower === 'uvx' || cmdLower === 'uvx.exe') {
+  if (cmdLower === 'uv' || cmdLower === 'uv.exe' || cmdLower === 'uv.cmd' || cmdLower === 'uvx' || cmdLower === 'uvx.exe' || cmdLower === 'uvx.cmd') {
     envOverrides['UV_NO_PROGRESS'] = '1';
   }
 }

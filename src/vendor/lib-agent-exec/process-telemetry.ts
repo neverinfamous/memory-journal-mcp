@@ -2,8 +2,8 @@
 import { appendExecutionEventLog, recordAgentIssue } from './issue-log.js';
 import { redactTelemetryText } from './redaction.js';
 import type { ExecPayload } from './schema.js';
-import { flushPendingTelemetry, hasPendingTelemetry, resolveRepoTag, sanitizeCommandTag, sanitizeTagValue, sendDatadogTelemetry, trackTelemetryPromise } from './telemetry-datadog.js';
-import { generateTraceId } from './telemetry-otlp.js';
+import { flushPendingTelemetry, hasPendingTelemetry, resolveRepoTag, resolveTelemetryTimeoutMs, sanitizeCommandTag, sanitizeTagValue, sendDatadogTelemetry, trackTelemetryPromise } from './telemetry-datadog.js';
+import { generateTraceId, normalizeDurationMs, normalizeTraceId } from './telemetry-otlp.js';
 import { ANSI_RESET, ANSI_WARN } from './ansi.js';
 import { recordTestReceiptBestEffort } from './test-receipt-recorder.js';
 
@@ -35,14 +35,17 @@ export function resolveLogicalCommand(payload: ExecPayload, fallbackCmd: string)
 /**
  * [INTENT]: Bound telemetry flush during crash/fatal exits so network stalls never hang process termination.
  */
-export async function flushTelemetryBounded(timeoutMs = 1500): Promise<void> {
+export async function flushTelemetryBounded(timeoutMs?: number): Promise<void> {
   if (!hasPendingTelemetry()) return;
+  const effectiveTimeoutMs = typeof timeoutMs === 'number' && Number.isFinite(timeoutMs) && timeoutMs > 0
+    ? Math.min(timeoutMs, 5000)
+    : resolveTelemetryTimeoutMs();
   let timer: ReturnType<typeof setTimeout> | undefined;
   try {
     await Promise.race([
       flushPendingTelemetry(),
       new Promise<void>((resolve) => {
-        timer = setTimeout(resolve, timeoutMs);
+        timer = setTimeout(resolve, effectiveTimeoutMs);
         timer.unref();
       }),
     ]);
@@ -60,6 +63,8 @@ export function recordExecutionEventLog(opts: ProcessTelemetryOptions, traceId: 
   if (!process.env['AGENT_EXEC_EVENTS_LOG']?.trim()) return;
   const logicalCmd = resolveLogicalCommand(opts.payload, opts.cmd);
   const target = opts.payload.target ?? 'windows';
+  const safeDurationMs = normalizeDurationMs(opts.durationMs);
+  const validTraceId = normalizeTraceId(traceId);
   appendExecutionEventLog({
     timestamp: new Date().toISOString(),
     agent_exec_status: opts.status,
@@ -67,9 +72,9 @@ export function recordExecutionEventLog(opts: ProcessTelemetryOptions, traceId: 
     command: sanitizeCommandTag(logicalCmd, opts.payload.type),
     target: sanitizeTagValue(target, 'windows'),
     exit_code: opts.exitCode,
-    duration_ms: opts.durationMs,
+    ...(safeDurationMs !== undefined ? { duration_ms: safeDurationMs } : {}),
     ...(opts.timedOut ? { timed_out: true } : {}),
-    ...(traceId.length > 0 && !/^0+$/.test(traceId) ? { trace_id: traceId } : {}),
+    ...(validTraceId !== undefined ? { trace_id: validTraceId } : {}),
     message: redactTelemetryText(`Command executed: ${logicalCmd} (status=${opts.status}, exit=${String(opts.exitCode)})`),
   });
 }

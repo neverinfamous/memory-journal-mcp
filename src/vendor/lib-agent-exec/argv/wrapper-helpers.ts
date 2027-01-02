@@ -5,10 +5,10 @@
  */
 import { ENV_ASSIGN_RE, SYSTEM_WRAPPER_SHORT_VALUE_CHARS, isEnvSplitLongFlagHead } from './tool-specs.js';
 
-const SU_C_FLAG_RE = /^-[lmpt]*c([\s\S]*)$/;
-const SUDO_SHORT_VALUE_CHARS: ReadonlySet<string> = new Set(['u', 'g', 'h', 'p', 'r', 't', 'C', 'D', 'T', 'U', 'R', 'a']);
+const SU_C_FLAG_RE = /^-[lmptfP]*c([\s\S]*)$/;
+const SUDO_SHORT_VALUE_CHARS: ReadonlySet<string> = SYSTEM_WRAPPER_SHORT_VALUE_CHARS['sudo'] ?? new Set();
 const DOAS_SHORT_VALUE_CHARS: ReadonlySet<string> = SYSTEM_WRAPPER_SHORT_VALUE_CHARS['doas'] ?? new Set();
-const ENV_OPT_VALUE_SHORT: ReadonlySet<string> = new Set(['C', 'u', 'a']);
+const ENV_OPT_VALUE_SHORT: ReadonlySet<string> = SYSTEM_WRAPPER_SHORT_VALUE_CHARS['env'] ?? new Set();
 
 export function isShortClusterConsumingNext(arg: string, chars: ReadonlySet<string>, minLen: number): boolean {
   if (!arg.startsWith('-') || arg.startsWith('--') || arg.length < minLen) return false;
@@ -53,13 +53,17 @@ export function classifyTasksetFlag(arg: string): 'none' | 'pid' | 'cpu-attached
   let sawPid = false;
   for (let k = 1; k < arg.length; k++) {
     const ch = arg.charAt(k);
-    if (ch === 'c') return k < arg.length - 1 ? 'cpu-attached' : (sawPid ? 'pid' : 'none');
+    if (ch === 'c') {
+      const next = k < arg.length - 1 ? arg.charCodeAt(k + 1) : -1;
+      if (next >= 48 && next <= 57) return sawPid ? 'pid' : 'cpu-attached';
+      continue;
+    }
     if (ch === 'p') sawPid = true;
   }
   return sawPid ? 'pid' : 'none';
 }
 
-/** [INTENT]: Resolve target command index after `--`, handling `env -- -` / `env -- VAR=val` and positional mask wrappers. */
+/** [INTENT]: Resolve target command index after `--`, handling `env -- -`, `env`/`sudo -- VAR=val`, and positional-arg wrappers (timeout/taskset/chrt). */
 export function resolveWrapperDoubleDashIndex(
   wrapperNoExt: string,
   args: readonly string[],
@@ -68,8 +72,8 @@ export function resolveWrapperDoubleDashIndex(
   sawPidFlag: boolean,
 ): number {
   let nextIdx = ddIdx + 1;
-  if (wrapperNoExt === 'env') {
-    if (args[nextIdx] === '-') nextIdx++;
+  if (wrapperNoExt === 'env' || wrapperNoExt === 'sudo') {
+    if (wrapperNoExt === 'env' && args[nextIdx] === '-') nextIdx++;
     while (nextIdx < args.length && ENV_ASSIGN_RE.test(args[nextIdx] ?? '')) nextIdx++;
     return nextIdx;
   }
@@ -82,6 +86,42 @@ export function resolveWrapperDoubleDashIndex(
 export function parseSuCommandShortFlag(tok: string): { attached: string } | null {
   const m = SU_C_FLAG_RE.exec(tok);
   return m !== null ? { attached: m[1] ?? '' } : null;
+}
+
+const WRAPPER_AMBIGUOUS_BOOL_LONG_FLAGS: ReadonlyMap<string, readonly string[]> = new Map([
+  ['sudo', ['--help', '--preserve-env', '--reset-timestamp', '--version', '--login', '--shell', '--edit', '--background', '--bell', '--askpass', '--list', '--non-interactive', '--remove-timestamp', '--stdin', '--validate']],
+  ['env', ['--help', '--version', '--ignore-environment', '--null', '--debug', '--list-signal-handling']],
+  ['timeout', ['--help', '--version', '--foreground', '--preserve-status', '--verbose']],
+  ['chrt', ['--help', '--version', '--pid', '--verbose', '--all-tasks', '--fifo', '--rr', '--other', '--batch', '--idle', '--deadline', '--reset-on-fork']],
+  ['taskset', ['--help', '--version', '--pid', '--all-tasks', '--cpu-list']],
+]);
+
+export function matchesLongValueFlagPrefix(wrapperNoExt: string, valFlags: ReadonlySet<string>, flagKey: string): boolean {
+  if (wrapperNoExt === 'wsl' || !flagKey.startsWith('--') || flagKey.includes('=') || flagKey.length < 3) return false;
+  const boolFlags = WRAPPER_AMBIGUOUS_BOOL_LONG_FLAGS.get(wrapperNoExt);
+  if (boolFlags !== undefined && boolFlags.some(bf => bf.startsWith(flagKey))) return false;
+  for (const vf of valFlags) {
+    if (vf.startsWith('--') && vf.startsWith(flagKey)) return true;
+  }
+  return false;
+}
+
+export function tryUnwrapSuCommandFlag(curArgs: readonly string[], idx: number): { body: string | undefined; consumesNext: boolean } | null {
+  const a = curArgs[idx] ?? '';
+  if (a === '--command' || a === '--session-command') return { body: curArgs[idx + 1], consumesNext: true };
+  if (a.startsWith('--command=')) return { body: a.slice('--command='.length), consumesNext: false };
+  if (a.startsWith('--session-command=')) return { body: a.slice('--session-command='.length), consumesNext: false };
+  if (a.startsWith('--') && a.length >= 3) {
+    const eq = a.indexOf('=');
+    const head = eq === -1 ? a : a.slice(0, eq);
+    if ((head.startsWith('--c') && '--command'.startsWith(head)) || (head.startsWith('--se') && '--session-command'.startsWith(head))) {
+      return { body: eq === -1 ? curArgs[idx + 1] : a.slice(eq + 1), consumesNext: eq === -1 };
+    }
+  }
+  const shortSu = parseSuCommandShortFlag(a);
+  if (shortSu === null) return null;
+  const consumesNext = shortSu.attached.length === 0;
+  return { body: consumesNext ? curArgs[idx + 1] : shortSu.attached, consumesNext };
 }
 
 /** [INTENT]: Skip GNU env options (incl. short clusters, --unset/--chdir/--argv0, --, -) and KEY=val assigns to locate inner command. */

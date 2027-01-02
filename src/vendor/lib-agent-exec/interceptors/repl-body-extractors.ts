@@ -1,18 +1,19 @@
 // @ts-nocheck
 import path from 'node:path';
-import { PM_WRAPPER_BASES, normalizePwshFlagToken, readEnvSplitFlagValue } from '../argv/tool-specs.js';
+import { PM_WRAPPER_BASES, POSIX_SHELL_BASE_SET, WSL_SESSION_VALUE_FLAG_SET, normalizePwshFlagToken, readEnvSplitFlagValue } from '../argv/tool-specs.js';
 import { parseCmdExeSwitchArg } from '../path-convert.js';
 import { tokenizeEnvSplitString } from '../wsl-env-sanitizer.js';
-import { DOCKER_GLOBAL_VALUE_FLAGS as BASE_DOCKER_GLOBAL_FLAGS, consumesNextDockerGlobalFlag } from './docker-lifecycle-guards.js';
+import { DOCKER_GLOBAL_VALUE_FLAGS as BASE_DOCKER_GLOBAL_FLAGS, consumesNextDockerGlobalFlag } from './container-global-flags.js';
 import { DOCKER_VALUE_FLAGS, absorbsNextDockerShortValue } from './docker-tty-repl-guard.js';
 import { extractKubectlContainerTarget } from './kubectl-interceptor.js';
+import { isPosixShellStdinReaderArgs } from './repl-ansi-c-decoder.js';
 import {
   SHELL_BODY_WRAPPER_VALUE_FLAGS, collectSshPositionals, countUnclosedParamFallbacks, expandAttachedWrapperTokens, findPwshCommandIndex,
   findUnwrappedBodyCmdIndex, hasPreDashSuCommand, isDoasInteractiveFlag, isSuOrEnvCommandPrefix, isSudoInteractiveFlag,
   isWrapperConsumingShortCluster, parseSuCommandShortFlag, tokenizeShellSegment, unwrapBodyTokWithDepth, wrapperBase,
 } from './repl-tui-constants.js';
 import { extractPmWrapperBody, isDirectPmCallPrefixWithFinder } from './repl-pm-extractors.js';
-import { SHELL_BODY_REDIR_RE, classifyTasksetFlag, isWinRelativeExePath, normalizeShellCmdToken, quoteArgvToken, resolveWrapperDoubleDashIndex } from './repl-shell-quote-utils.js';
+import { ENV_ASSIGN_RE, SHELL_BODY_REDIR_RE, classifyTasksetFlag, isWinRelativeExePath, normalizeShellCmdToken, quoteArgvToken, resolveWrapperDoubleDashIndex } from './repl-shell-quote-utils.js';
 import { stripPwshNonDelimBacktickEscapes } from './repl-runtime-parsers.js';
 import { findPosixShellCAndBody, isPwshCommandFlag } from './system-command-context.js';
 import { shouldDeactivateNonSubshellTail } from './repl-tail-deactivation.js';
@@ -25,8 +26,7 @@ export const PM_WRAPPER_BASE_SET: ReadonlySet<string> = PM_WRAPPER_BASES;
 
 const DOCKER_VALUE_FLAG_SET: ReadonlySet<string> = new Set(DOCKER_VALUE_FLAGS);
 const DOCKER_GLOBAL_VALUE_FLAGS: ReadonlySet<string> = new Set([...BASE_DOCKER_GLOBAL_FLAGS, '-f', '--file', '-p', '--project-name', '--project-directory', '--env-file', '--profile', '--progress', '--ansi', '--parallel', '--wait-timeout']);
-const WSL_WRAPPER_VALUE_FLAGS: ReadonlySet<string> = new Set(['-d', '--distribution', '-u', '--user', '--cd', '--shell-type']);
-const POSIX_SHELL_BASE_SET: ReadonlySet<string> = new Set(['bash', 'sh', 'zsh', 'ash', 'dash']);
+const WSL_WRAPPER_VALUE_FLAGS: ReadonlySet<string> = WSL_SESSION_VALUE_FLAG_SET;
 const WIN_SHELL_BASE_SET: ReadonlySet<string> = new Set(['pwsh', 'powershell', 'cmd']);
 const DQ_ESCAPE_META_RE = /([\\"$`])/g;
 const WIN_WRAPPER_EXT_RE = /\.(?:exe|cmd|bat)$/i;
@@ -69,7 +69,10 @@ function extractContainerShellTail(containerCmd: string | null, containerCmdArgs
   if (WIN_SHELL_BASE_SET.has(baseCmd)) {
     if (baseCmd === 'cmd') {
       for (let idx = 0; idx < containerCmdArgs.length; idx++) {
-        const parsed = parseCmdExeSwitchArg(containerCmdArgs[idx] ?? '');
+        const arg = containerCmdArgs[idx] ?? '';
+        if (!arg.startsWith('/')) break;
+        const parsed = parseCmdExeSwitchArg(arg);
+        if (parsed?.kind === 'k') break;
         if (parsed === null || parsed.kind !== 'c') continue;
         const tail = parsed.rest.length > 0 ? [parsed.rest, ...containerCmdArgs.slice(idx + 1)] : containerCmdArgs.slice(idx + 1);
         if (tail.length > 0) return { body: unwrapBalancedOuterQuotes(tail.join(' ').trim()), isPwsh: false };
@@ -80,7 +83,8 @@ function extractContainerShellTail(containerCmd: string | null, containerCmdArgs
       if (cmdIdx !== -1) {
         const first = containerCmdArgs[cmdIdx] ?? '';
         const tail = first.includes(':') ? [first.slice(first.indexOf(':') + 1), ...containerCmdArgs.slice(cmdIdx + 1)] : containerCmdArgs.slice(cmdIdx + 1);
-        if (tail.length > 0) return { body: unwrapBalancedOuterQuotes(tail.join(' ').trim()), isPwsh: true };
+        const body = unwrapBalancedOuterQuotes(tail.join(' ').trim());
+        if (body.length > 0) return { body, isPwsh: true };
       }
     }
   }
@@ -135,11 +139,16 @@ function resolveShellBodyStartIndices(tokens: readonly string[], shellStartIdx: 
     return { posixBodyIdx: -1, winBodyStartIdx };
   }
   if (base === 'cmd') {
-    const cOff = tail.findIndex(a => parseCmdExeSwitchArg(a)?.kind === 'c');
-    if (cOff === -1 || !tail.slice(0, cOff).every(a => a.startsWith('/'))) return { posixBodyIdx: -1, winBodyStartIdx: -1 };
-    const parsedCmd = parseCmdExeSwitchArg(tail[cOff] ?? '');
-    const winBodyStartIdx = (parsedCmd?.rest.length ?? 0) > 0 ? shellStartIdx + 1 + cOff : shellStartIdx + 2 + cOff;
-    return { posixBodyIdx: -1, winBodyStartIdx };
+    for (let k = 0; k < tail.length; k++) {
+      const a = tail[k] ?? '';
+      if (!a.startsWith('/')) break;
+      const parsedCmd = parseCmdExeSwitchArg(a);
+      if (parsedCmd?.kind === 'k') break;
+      if (parsedCmd?.kind !== 'c') continue;
+      const winBodyStartIdx = parsedCmd.rest.length > 0 ? shellStartIdx + 1 + k : shellStartIdx + 2 + k;
+      return { posixBodyIdx: -1, winBodyStartIdx };
+    }
+    return { posixBodyIdx: -1, winBodyStartIdx: -1 };
   }
   return { posixBodyIdx: -1, winBodyStartIdx: -1 };
 }
@@ -200,6 +209,7 @@ function extractEnvSplitBody(args: readonly string[], idx: number): string | nul
   return `env ${decodedSplit} ${joinArgvPreservingQuotes(args.slice(tailStart))}`;
 }
 
+// [INVARIANT]: Returns literal 'bash' sentinel for bare su (unless help/version) and interactive-flag sudo/doas so downstream guards flag them; bare sudo/doas returns null.
 function extractUnixWrapperBody(baseNoExt: string, args: readonly string[]): string | null {
   if (!Object.hasOwn(SHELL_BODY_WRAPPER_VALUE_FLAGS, baseNoExt)) return null;
   const valueFlags = SHELL_BODY_WRAPPER_VALUE_FLAGS[baseNoExt];
@@ -228,7 +238,7 @@ function extractUnixWrapperBody(baseNoExt: string, args: readonly string[]): str
     if (tsFlag === 'pid' || (baseNoExt === 'chrt' && (a === '-p' || a === '--pid'))) sawPidFlag = true;
     else if (tsFlag === 'cpu-attached') { skippedWrapperPositional = true; continue; }
     if ((valueFlags !== undefined && valueFlags.has(a)) || isWrapperConsumingShortCluster(baseNoExt, a)) { i++; continue; }
-    if (a.startsWith('-') || a.includes('=')) continue;
+    if (a.startsWith('-') || ((baseNoExt === 'sudo' || baseNoExt === 'env') && ENV_ASSIGN_RE.test(a))) continue;
     if (!skippedWrapperPositional && (baseNoExt === 'timeout' || (baseNoExt === 'su' && hasPreDashSuCommand(args, false, i + 1)) || ((baseNoExt === 'taskset' || baseNoExt === 'chrt') && !sawPidFlag))) { skippedWrapperPositional = true; continue; }
     return baseNoExt === 'su' ? (sawSuHelp ? null : 'bash') : joinArgvPreservingQuotes(args.slice(i));
   }
@@ -274,10 +284,14 @@ export function extractDirectCommandBody(cmdBasename: string, args: readonly str
   }
   if (baseNoExt === 'cmd') {
     for (let idx = 0; idx < args.length; idx++) {
-      const parsed = parseCmdExeSwitchArg(args[idx] ?? '');
+      const arg = args[idx] ?? '';
+      if (!arg.startsWith('/')) break;
+      const parsed = parseCmdExeSwitchArg(arg);
+      if (parsed?.kind === 'k') break;
       if (parsed === null || parsed.kind !== 'c') continue;
       const parts = parsed.rest.length > 0 ? [parsed.rest, ...args.slice(idx + 1)] : args.slice(idx + 1);
-      return parts.filter(p => p.length > 0).length > 0 ? unwrapBalancedOuterQuotes(parts.join(' ').trim()) : null;
+      const body = unwrapBalancedOuterQuotes(parts.join(' ').trim());
+      return body.length > 0 ? body : null;
     }
     return null;
   }
@@ -299,6 +313,7 @@ export function isHeadWrapperOrGluedQuote(segTokens: readonly string[], segEndsW
 
 const KNOWN_NESTED_SHELL_BASES: ReadonlySet<string> = new Set(['cmd', 'pwsh', 'powershell', 'ssh', 'bash', 'sh', 'zsh', 'ash', 'dash']);
 
+// [BOUNDARY]: Probes trailing tokens with synthetic '__BODY__' sentinel; recursive PM/ssh unwrapping caps at depth < 4.
 export function isNestedPosixShellCPrefixTokens(rawTokens: readonly string[], cachedCmdIdx: number, depth = 0, isPwsh = false): boolean {
   if (rawTokens.length === 0) return false;
   const pwToks = isPwsh && rawTokens.some(t => t.includes('`')) ? rawTokens.map(stripPwshNonDelimBacktickEscapes) : rawTokens;
@@ -324,7 +339,7 @@ export function isNestedPosixShellCPrefixTokens(rawTokens: readonly string[], ca
   if (shouldDeactivateNonSubshellTail(base, tokens, cmdIdx)) return false;
   if (DOCKER_CONTAINER_CMDS.has(base)) return extractDockerContainerBody([...tokens.slice(cmdIdx + 1), '__BODY__'], base === 'kubectl')?.body === '__BODY__';
   if (PM_WRAPPER_BASE_SET.has(base)) {
-    const extracted = extractPmWrapperBody(base, [...tokens.slice(cmdIdx + 1), '__BODY__'], joinArgvPreservingQuotes, false, true);
+    const extracted = extractPmWrapperBody(base, [...tokens.slice(cmdIdx + 1), '__BODY__'], joinArgvPreservingQuotes, false, true, true);
     if (extracted === '__BODY__') return true;
     if (depth < 4 && extracted !== null && extracted.includes('__BODY__') && !extracted.startsWith(`${base} test `)) {
       const innerToks = tokenizeShellSegment(extracted);
@@ -353,7 +368,7 @@ export function isNestedPosixShellCPrefixTokens(rawTokens: readonly string[], ca
   const effBase = hereHead.length > 0 ? hereHead : base;
   if (effBase !== 'bash' && effBase !== 'sh' && effBase !== 'zsh' && effBase !== 'ash' && effBase !== 'dash') return false;
   const remaining = tokens.slice(cmdIdx + 1);
-  if (hereHead.length > 0 || ((remaining[remaining.length - 1] ?? '').endsWith('<<<') && findPosixShellCAndBody(remaining.slice(0, -1), true).flagIdx === -1)) return true;
+  if (hereHead.length > 0 || ((remaining[remaining.length - 1] ?? '').endsWith('<<<') && isPosixShellStdinReaderArgs(remaining, 0, remaining.length - 1))) return true;
   const { flagIdx, bodyIdx } = findPosixShellCAndBody([...remaining, '__BODY__'], true);
   if (flagIdx !== -1 && bodyIdx === remaining.length) return true;
   const filtered = remaining.filter(t => !((t.startsWith('$(') && t.endsWith(')')) || (t.startsWith('`') && t.length >= 2 && t.endsWith('`'))));

@@ -28,8 +28,21 @@ function isLikelyGhJsonFieldToken(tok: string): boolean {
   return GH_IDENT_RE.test(tok) && (GH_UPPER_CHAR_RE.test(tok) || GH_LOWERCASE_JSON_FIELDS.has(tok));
 }
 
+// [INVARIANT]: A jq program whose string literals already balance (`gsub("\""; "")`) is valid as passed under `shell:false`; only unbalanced programs carry PowerShell `\"` artifacts worth healing.
+function hasBalancedJqStrings(raw: string): boolean {
+  let inString = false;
+  for (let i = 0; i < raw.length; i++) {
+    const ch = raw[i];
+    if (inString && ch === '\\') { i++; continue; }
+    if (ch === '"') inString = !inString;
+    else if (!inString && ch === '\\') return false;
+  }
+  return !inString;
+}
+
 function unescapeJqQuotes(raw: string): string {
-  // Linear scan handles arbitrary backslash runs without regex backtracking.
+  if (hasBalancedJqStrings(raw)) return raw;
+  // [INVARIANT]: Linear scan handles arbitrary backslash runs without regex backtracking.
   let out = '';
   let slashes = 0;
   for (let i = 0; i < raw.length; i++) {
@@ -137,6 +150,23 @@ function normalizeEqualsJsonFields(
   return { nextLimit: limit, spliced: false };
 }
 
+function healGhClusterJqOperand(
+  args: string[],
+  nextIdx: number,
+  limit: number,
+  onSync?: () => void,
+): void {
+  if (nextIdx >= limit) return;
+  const jqArg = args[nextIdx];
+  if (jqArg === undefined || !jqArg.includes('\\"')) return;
+  const normalized = unescapeJqQuotes(jqArg);
+  if (normalized === jqArg) return;
+  args[nextIdx] = normalized;
+  onSync?.();
+  console.error(`\n${ANSI_WARN}   🛠️ AUTONOMOUS HEALING: Healing escaped quotes in gh -q expression from '${sanitizeBannerToken(jqArg)}' to '${sanitizeBannerToken(normalized)}'... (Frictionless Recovery)${ANSI_RESET}`);
+}
+
+// [SIDE-EFFECT]: Splices `args` in place, invokes `onSync`, emits stderr banners, and returns adjusted `--` offset (`nextDdIdx`).
 export function normalizeGhJsonAndJqArgs(args: string[], onSync?: () => void, precomputedPosArgs?: readonly string[], preDdIdx?: number): { spliced: boolean; sawJson: boolean; nextDdIdx: number } {
   const posArgs = precomputedPosArgs ?? collectCliSubcommands(args, GH_VALUE_FLAGS);
   const isSearchCmd = posArgs[0] === 'search';
@@ -177,8 +207,12 @@ export function normalizeGhJsonAndJqArgs(args: string[], onSync?: () => void, pr
         if (normalized !== jqVal) { args[i] = `${jqPrefix}${normalized}`; onSync?.(); console.error(`\n${ANSI_WARN}   🛠️ AUTONOMOUS HEALING: Healing escaped quotes in gh --jq expression from '${sanitizeBannerToken(jqVal)}' to '${sanitizeBannerToken(normalized)}'... (Frictionless Recovery)${ANSI_RESET}`); }
       }
     } else if (currentArg.startsWith('-')) {
-      const cluster = scanGhShortCluster(currentArg, posArgs, false);
+      const wantsJq = currentArg.includes('q');
+      const cluster = scanGhShortCluster(currentArg, posArgs, wantsJq);
       if (cluster !== null) {
+        if (wantsJq && cluster.consumesNext && cluster.flags.at(-1) === '-q') {
+          healGhClusterJqOperand(args, i + 1, limit, onSync);
+        }
         if (cluster.consumesNext && i + 1 < limit) i++;
       } else if (GH_VALUE_FLAGS.has(currentArg) && i + 1 < limit) {
         const nextTok = args[i + 1] ?? '';

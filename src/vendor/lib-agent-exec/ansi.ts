@@ -13,7 +13,8 @@ const BANNER_VT_OR_CTRL_RE = /(?:\x1b(?:\[[0-9;?]*[ -/]*[@-~]|\][^\x07\x1b]*(?:\
 /** [INTENT]: Strip terminal escape sequences and control/bidi characters before interpolating untrusted tokens into stderr banners. */
 export function sanitizeBannerToken(value: string, maxLen = 200): string {
   const cleaned = value.replace(BANNER_VT_OR_CTRL_RE, ' ').trim();
-  return cleaned.length > maxLen ? `${cleaned.slice(0, maxLen - 3)}...` : cleaned;
+  if (cleaned.length <= maxLen) return cleaned;
+  return maxLen <= 3 ? cleaned.slice(0, Math.max(0, maxLen)) : `${cleaned.slice(0, maxLen - 3)}...`;
 }
 
 /** [INTENT]: Emit a warning/hint continuation line to stderr wrapped in ANSI_WARN/ANSI_RESET so terminals do not tint it red. */

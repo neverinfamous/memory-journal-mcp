@@ -5,8 +5,9 @@ import { convertToWindowsPath } from './command-utils.js';
 import { resolvePackageProjectDir } from './interceptors/package-manager-js-rewrites.js';
 import { acquireValidationLock, classifyValidationCommand } from './validation-lock.js';
 import { ensureSafeTempDir, getScopedTempDirPath, readSmallNoFollowFile } from './path-safety.js';
+import { flushTelemetryBounded } from './process-telemetry.js';
 import { type ExecPayload } from './schema.js';
-import { runAsyncUntil } from './utils.js';
+import { recordAgentIssue, runAsyncUntil } from './utils.js';
 
 import fs from 'node:fs';
 import crypto from 'node:crypto';
@@ -29,7 +30,14 @@ function errorCodeOf(err: unknown): string | undefined {
 }
 
 function tryClearWslPruneFlag(pruneFlag: string): void {
-  const pStat = fs.lstatSync(pruneFlag, { throwIfNoEntry: false });
+  let pStat: fs.Stats | undefined;
+  try {
+    pStat = fs.lstatSync(pruneFlag, { throwIfNoEntry: false });
+  } catch (err: unknown) {
+    const code = errorCodeOf(err);
+    if (code !== 'ENOENT') console.error(`⚠️ WSL mutex prune flag stat error: ${err instanceof Error ? err.message : String(err)}`);
+    return;
+  }
   if (pStat === undefined) return;
   const rawPid = readSmallNoFollowFile(pruneFlag, 64)?.trim() ?? '';
   const pid = parsePositiveSafeInt(rawPid);
@@ -41,8 +49,16 @@ function tryClearWslPruneFlag(pruneFlag: string): void {
   }
 }
 
+// [INVARIANT]: Uses exclusive .prune flag ('wx') plus post-lock ownerPid re-read to prevent TOCTOU deletion of a re-acquired mutex.dir.
 function pruneExpiredMutexDir(mutexPath: string): void {
-  const st = fs.lstatSync(mutexPath, { throwIfNoEntry: false });
+  let st: fs.Stats | undefined;
+  try {
+    st = fs.lstatSync(mutexPath, { throwIfNoEntry: false });
+  } catch (err: unknown) {
+    const code = errorCodeOf(err);
+    if (code !== 'ENOENT') console.error(`⚠️ WSL mutex stat error: ${err instanceof Error ? err.message : String(err)}`);
+    return;
+  }
   if (st === undefined) return;
   const ownerPath = `${mutexPath}.owner`;
   const preOwner = readSmallNoFollowFile(ownerPath, 128);
@@ -82,15 +98,28 @@ function pruneExpiredMutexDir(mutexPath: string): void {
   }
 }
 
-function writeMutexOwnerFile(mutexPath: string, ownerToken: string): void {
+function writeMutexOwnerFile(mutexPath: string, ownerToken: string): boolean {
   try {
     const ownerPath = `${mutexPath}.owner`;
     try { fs.unlinkSync(ownerPath); } catch (unlinkErr: unknown) {
       if (errorCodeOf(unlinkErr) !== 'ENOENT') throw unlinkErr;
     }
     fs.writeFileSync(ownerPath, `${process.pid}:${ownerToken}`, { encoding: 'utf8', flag: 'wx', mode: 0o600 });
+    return true;
   } catch (ownerErr: unknown) {
     console.error(`⚠️ WSL mutex owner write error: ${ownerErr instanceof Error ? ownerErr.message : String(ownerErr)}`);
+    return false;
+  }
+}
+
+function rollbackMutexDir(mutexPath: string): void {
+  try {
+    fs.rmdirSync(mutexPath);
+  } catch (rmdirErr: unknown) {
+    const code = errorCodeOf(rmdirErr);
+    if (code !== 'ENOENT' && code !== 'ENOTEMPTY') {
+      console.error(`⚠️ WSL mutex rollback error: ${rmdirErr instanceof Error ? rmdirErr.message : String(rmdirErr)}`);
+    }
   }
 }
 
@@ -98,7 +127,10 @@ async function tryAcquireMutex(mutexPath: string, deadlineMs: number, ownerToken
   return runAsyncUntil<boolean>(async () => {
     try {
       fs.mkdirSync(mutexPath, { mode: 0o700 });
-      writeMutexOwnerFile(mutexPath, ownerToken);
+      if (!writeMutexOwnerFile(mutexPath, ownerToken)) {
+        rollbackMutexDir(mutexPath);
+        return { done: true, value: false };
+      }
       return { done: true, value: true };
     } catch (err: unknown) {
       const code = errorCodeOf(err);
@@ -114,18 +146,15 @@ async function tryAcquireMutex(mutexPath: string, deadlineMs: number, ownerToken
   });
 }
 
-// [INVARIANT]: Verifying pid:ownerToken in mutex.dir.owner prevents a slow caller from deleting a mutex re-acquired by another process after stale pruning.
+// [INVARIANT]: Verifying pid:ownerToken in mutex.dir.owner (fail-closed if missing) prevents a slow caller from deleting a mutex re-acquired by another process after stale pruning.
 export function releaseMutexDir(mutexPath: string, ownerToken = ''): void {
   const ownerPath = `${mutexPath}.owner`;
-  let isOwnedByOther = false;
+  let verifiedOwner = false;
   try {
     const rawOwner = readSmallNoFollowFile(ownerPath, 128);
-    if (rawOwner !== null) {
-      if (rawOwner.trim() === `${process.pid}:${ownerToken}`) {
-        fs.unlinkSync(ownerPath);
-      } else {
-        isOwnedByOther = true;
-      }
+    if (rawOwner !== null && rawOwner.trim() === `${process.pid}:${ownerToken}`) {
+      fs.unlinkSync(ownerPath);
+      verifiedOwner = true;
     }
   } catch (err: unknown) {
     const code = errorCodeOf(err);
@@ -133,7 +162,7 @@ export function releaseMutexDir(mutexPath: string, ownerToken = ''): void {
       console.error(`⚠️ WSL mutex owner release error: ${err instanceof Error ? err.message : String(err)}`);
     }
   }
-  if (isOwnedByOther) return;
+  if (!verifiedOwner) return;
   try {
     fs.rmdirSync(mutexPath);
   } catch (err: unknown) {
@@ -157,7 +186,7 @@ function isLockFileStale(lPath: string, fileName: string, nowMs: number): boolea
   const rawContent = readSmallNoFollowFile(lPath, 4096);
   if (rawContent === null) {
     const lst = fs.lstatSync(lPath, { throwIfNoEntry: false });
-    return lst === undefined || lst.isSymbolicLink();
+    return lst === undefined || lst.isSymbolicLink() || ((lst.isFile() || lst.isDirectory()) && nowMs - lst.mtimeMs > 10_000);
   }
   const content = rawContent.trim();
   const lockPid = parsePositiveSafeInt(content);
@@ -182,7 +211,9 @@ function countActiveAndPruneStaleLocks(): number {
     const lPath = path.join(WSL_LOCK_DIR, fileName);
     try {
       if (isLockFileStale(lPath, fileName, nowMs)) {
-        fs.unlinkSync(lPath);
+        const lst = fs.lstatSync(lPath, { throwIfNoEntry: false });
+        if (lst?.isDirectory()) fs.rmSync(lPath, { recursive: true, force: true });
+        else fs.unlinkSync(lPath);
       } else {
         activeLockCount++;
       }
@@ -323,14 +354,17 @@ async function acquireExecutionLocks(
       : rawProjectDir;
     const baseTimeout = effectiveTimeoutMs ?? payload.timeoutMs;
     const customWaitMs = parsePositiveSafeInt(env['AGENT_EXEC_VALIDATION_LOCK_TIMEOUT_MS'] ?? process.env['AGENT_EXEC_VALIDATION_LOCK_TIMEOUT_MS'] ?? '');
+    const boundedCustomWaitMs = customWaitMs !== null && baseTimeout !== undefined && baseTimeout > 0
+      ? Math.min(customWaitMs, baseTimeout)
+      : customWaitMs;
     const defaultWaitMs = baseTimeout !== undefined && baseTimeout > 0
-      ? Math.min(Math.max(15_000, Math.floor(baseTimeout * 0.5)), 120_000)
+      ? Math.min(baseTimeout, Math.min(Math.max(15_000, Math.floor(baseTimeout * 0.5)), 120_000))
       : 90_000;
     const lockStartMs = Date.now();
     const handle = await acquireValidationLock({
       projectDir,
       classification,
-      timeoutMs: customWaitMs ?? defaultWaitMs,
+      timeoutMs: boundedCustomWaitMs ?? defaultWaitMs,
       isJson,
       env,
     });
@@ -343,7 +377,7 @@ async function acquireExecutionLocks(
     const maxConcurrency = parsedConcurrency ?? 4;
     const baseWaitTimeout = effectiveTimeoutMs ?? payload.timeoutMs;
     const lockWaitMs = baseWaitTimeout !== undefined && baseWaitTimeout > 0
-      ? Math.min(Math.max(1000, Math.floor(baseWaitTimeout * 0.5)), 45000)
+      ? Math.min(baseWaitTimeout, Math.min(Math.max(1000, Math.floor(baseWaitTimeout * 0.5)), 45000))
       : 30000;
     const lockStartMs = Date.now();
     const lockFile = await acquireWslLock(maxConcurrency, lockWaitMs, isJson);
@@ -368,11 +402,14 @@ export async function executeCommand(
   if (isWslExec) {
     const hasUuid = findWslEnvUuidArg(args) !== undefined;
     if (!hasUuid) {
+      const msg = `Execution Error: Target is 'wsl2', but AGENT_EXEC_WSL_UUID was not found in the execution arguments. You MUST route WSL2 execution through 'buildCommand' to prevent zombie processes.`;
+      recordAgentIssue('EXECUTION_ERROR', msg, { command: cmd, args });
       if (isJson) {
-        console.log(JSON.stringify({ status: "error", message: `Execution Error: Target is 'wsl2', but AGENT_EXEC_WSL_UUID was not found in the execution arguments. You MUST route WSL2 execution through 'buildCommand' to prevent zombie processes.` }));
+        console.log(JSON.stringify({ status: "error", code: 1, message: msg }));
       } else {
-        console.error(`❌ Execution Error: Target is 'wsl2', but AGENT_EXEC_WSL_UUID was not found in the execution arguments. You MUST route WSL2 execution through 'buildCommand' to prevent zombie processes.`);
+        console.error(`❌ ${msg}`);
       }
+      await flushTelemetryBounded();
       process.exit(1);
     }
   }

@@ -1,5 +1,6 @@
 // @ts-nocheck
-import { PM_WRAPPER_BASES, normalizePwshFlagToken } from '../argv/tool-specs.js';
+/** [INTENT]: Houses container/JS/Python/POSIX interactive-REPL classifiers, PM-wrapper unwrapping, and recursive `$(...)` body scanning alongside REPL/TUI rule sets. */
+import { PM_WRAPPER_BASES, POSIX_SHELL_BASE_SET as BODY_POSIX_SHELLS } from '../argv/tool-specs.js';
 import { parseCmdExeSwitchArg } from '../path-convert.js';
 import {
   type PmIncludeMode,
@@ -16,16 +17,19 @@ import {
   hasPipedNonStdinDebuggerFlag, hasPipedNonStdinDebuggerFlagInTokens, isBodyScriptingReplInteractive, isBodyWinShellOrWslInteractive,
   normalizeShellCmdToken, stripOutputRedirections,
 } from './repl-body-parsers.js';
-import { findInteractiveFlagInInvocations, findNodeInspectSubcmdInInvocations } from './repl-command-evaluators.js';
+import { findInteractiveFlagInInvocations, findNodeInspectSubcmdInInvocations, isBunOrDenoRepl } from './repl-command-evaluators.js';
+import { isPrePositionalWatchHelp } from './repl-inspect-evaluators.js';
+export { isPrePositionalWatchHelp };
 import { findDoubleQuotedParenSubstEnd, hasStdinRedirection, isWinRelativeExePath, splitUnquotedShellSegments, tokenizeShellSegment, wrapperBase } from './repl-shell-quote-utils.js';
-import { PY_VALUE_FLAGS, checkBodyPythonInteractiveArg, extractPosixHerestringTail, inspectJsShortCluster, isNodeShortEvalCluster, isPerlExecShortCluster, isPerlValueShortCluster, isPwshValueFlag, isPythonValueShortCluster, isRubyValueShortCluster } from './repl-runtime-parsers.js';
+import { POSIX_SHELL_CLUSTER_C_RE } from './repl-help-flags.js';
+import { PY_VALUE_FLAGS, checkBodyPythonInteractiveArg, extractPosixHerestringTail, inspectJsShortCluster, isNodeShortEvalCluster, isPerlExecShortCluster, isPerlValueShortCluster, isPythonValueShortCluster, isRubyValueShortCluster } from './repl-runtime-parsers.js';
 import { findPosixShellCAndBody } from './system-command-context.js';
 import { peelLeadingShellWrapperText } from './repl-shell-wrapper-peeler.js';
 import { parsePwshShellInvocation } from '../argv/shell-cli-parsers.js';
 import {
   BODY_BATCH_REPLS, REPL_BASE_SET,
   SHELL_CLI_BASE_SET, SH_SHORT_I_RE, TUI_BASE_SET,
-  isAdbShellInteractive, isBodyBatchReplInteractive,
+  isAdbShellInteractive, isBodyBatchReplInteractive, isTuiNonInteractiveForm,
 } from './repl-tui-rules.js';
 export * from './repl-body-parsers.js';
 export * from './repl-tui-rules.js';
@@ -48,7 +52,9 @@ const BODY_ALWAYS_INTERACTIVE_REPLS: ReadonlySet<string> = new Set(['irb', 'pry'
 
 const CONTAINER_SHELL_VALUE_FLAGS: ReadonlySet<string> = new Set(['-o', '+o', '-O', '+O', '--rcfile', '--init-file']);
 const CONTAINER_SHELL_COMBINED_O_RE = /^[-+][a-np-zA-NP-Z]*[oO][a-zA-Z]*$/;
+const POSIX_SHELL_CLUSTER_S_RE = /^-[a-np-zA-NP-Z]*s/;
 
+// [INTENT]: Classify container shell invocations as non-interactive using `-c`/`-s`/`hasStdin` precedence before `--`.
 export function isContainerShellNonInteractive(args: readonly string[], hasStdin = false): boolean {
   let sawExec = false, sawShellStdin = false;
   for (let i = 0; i < args.length; i++) {
@@ -58,8 +64,8 @@ export function isContainerShellNonInteractive(args: readonly string[], hasStdin
     if (a === '--interactive' || (!a.startsWith('--') && SH_SHORT_I_RE.test(a))) return false;
     if (a === '--version' || a === '--help') return true;
     const isShort = !a.startsWith('--') && a.startsWith('-'), isCombinedO = !a.startsWith('--') && CONTAINER_SHELL_COMBINED_O_RE.test(a);
-    if (a === '-c' || a === '--command' || a.startsWith('--command=') || (isShort && /^-[a-bd-zA-BD-Z]*c/.test(a))) sawExec = true;
-    else if (isShort && a.slice(1).includes('s')) sawShellStdin = true;
+    if (a === '-c' || a === '--command' || a.startsWith('--command=') || (isShort && POSIX_SHELL_CLUSTER_C_RE.test(a))) sawExec = true;
+    else if (isShort && POSIX_SHELL_CLUSTER_S_RE.test(a)) sawShellStdin = true;
     if (CONTAINER_SHELL_VALUE_FLAGS.has(a) || isCombinedO) { i++; continue; }
     if (a.startsWith('-') || a.startsWith('+')) continue;
     return sawShellStdin ? (sawExec || hasStdin) : true;
@@ -89,12 +95,11 @@ export function unwrapShellWrapperChain(
 const BODY_JS_SUBCMDS: ReadonlySet<string> = new Set(['run', 'test', 'bench', 'serve', 'task', 'eval', 'x', 'exec']);
 const BODY_FALSY_WATCH_VALS: ReadonlySet<string> = new Set(['false', '0', 'no', 'off']);
 
-const BODY_POSIX_SHELLS: ReadonlySet<string> = new Set(['bash', 'sh', 'zsh', 'ash', 'dash']);
 
 function checkBodyJsFlag(base: string, rawKey: string, normKey: string, watchEnabled: boolean): 'interactive' | 'exec' | 'exec-bool' | null {
   const isBunOrDeno = base === 'bun' || base === 'deno';
-  const shortInfo = rawKey === normKey ? inspectJsShortCluster(rawKey, isBunOrDeno) : null;
-  if (rawKey === '-i' || normKey === '--interactive' || shortInfo?.hasInteractive === true || normKey === '--inspect' || normKey === '--inspect-brk' || normKey === '--inspect-wait' || normKey === '--inspect-port' || normKey === '--debug-port' || (watchEnabled && (normKey === '--hot' || normKey === '--watch' || normKey === '--watch-path' || normKey === '--watch-hmr' || normKey === '--watchall'))) return 'interactive';
+  const shortInfo = inspectJsShortCluster(rawKey, isBunOrDeno);
+  if ((rawKey === '-i' && !isBunOrDeno) || normKey === '--interactive' || shortInfo?.hasInteractive === true || normKey === '--inspect' || normKey === '--inspect-brk' || normKey === '--inspect-wait' || normKey === '--inspect-port' || normKey === '--debug-port' || (watchEnabled && (normKey === '--hot' || normKey === '--watch' || normKey === '--watch-path' || normKey === '--watch-hmr' || normKey === '--watchall'))) return 'interactive';
   if (base === 'node' && normKey === '--test') return 'exec-bool';
   if (rawKey === '-e' || normKey === '--eval' || rawKey === '-p' || normKey === '--print' || (base === 'node' && normKey === '--run') || shortInfo?.hasEval === true) return 'exec';
   return null;
@@ -102,8 +107,8 @@ function checkBodyJsFlag(base: string, rawKey: string, normKey: string, watchEna
 
 function checkBodyPosixShellArg(rawKey: string, normKey: string): 'interactive' | 'non_interactive' | 'stdin' | null {
   if (normKey === '--interactive' || (!rawKey.startsWith('--') && SH_SHORT_I_RE.test(rawKey))) return 'interactive';
-  if (rawKey === '-c' || normKey === '--command' || (rawKey.startsWith('-') && !rawKey.startsWith('--') && rawKey.slice(1).includes('c'))) return 'non_interactive';
-  if (!rawKey.startsWith('--') && rawKey.startsWith('-') && rawKey.slice(1).includes('s')) return 'stdin';
+  if (rawKey === '-c' || normKey === '--command' || (!rawKey.startsWith('--') && POSIX_SHELL_CLUSTER_C_RE.test(rawKey))) return 'non_interactive';
+  if (!rawKey.startsWith('--') && POSIX_SHELL_CLUSTER_S_RE.test(rawKey)) return 'stdin';
   return null;
 }
 
@@ -114,7 +119,7 @@ function shouldSkipBodyFlagValue(base: string, rawKey: string, normKey: string, 
   }
   if (base === 'python' || base === 'python3') return PY_VALUE_FLAGS.has(rawKey) || isPythonValueShortCluster(rawKey);
   if (base === 'lua') return rawKey === '-l';
-  if (isPosixShell) return CONTAINER_SHELL_VALUE_FLAGS.has(rawKey) || (CONTAINER_SHELL_COMBINED_O_RE.test(rawKey) && !rawKey.slice(1).includes('c'));
+  if (isPosixShell) return CONTAINER_SHELL_VALUE_FLAGS.has(rawKey) || (CONTAINER_SHELL_COMBINED_O_RE.test(rawKey) && !POSIX_SHELL_CLUSTER_C_RE.test(rawKey));
   return false;
 }
 
@@ -139,7 +144,7 @@ function isBodyJsPyShellReplInteractive(base: string, restArgs: readonly string[
     if (shRes === 'stdin') sawShellStdin = true;
     if (eq === -1 && shouldSkipBodyFlagValue(base, rawKey, normKey, isJs, isPosixShell)) { i++; continue; }
     if (a.startsWith('-') || (isPosixShell && a.startsWith('+') && a.length > 1)) continue;
-    if (isJs && (((base === 'bun' || base === 'deno') && a === 'repl') || (base === 'tsx' && a === 'watch') || (base === 'node' && a === 'inspect'))) return true;
+    if (isJs && !sawJsExec && (((base === 'bun' || base === 'deno') && a === 'repl') || (base === 'tsx' && a === 'watch') || (base === 'node' && a === 'inspect'))) return true;
     if (isJs && !skippedJsSubcmd && BODY_JS_SUBCMDS.has(a)) { skippedJsSubcmd = true; sawJsExec = true; continue; }
     if (isPosixShell && sawShellStdin && !sawShellExec) return true;
     return false;
@@ -151,18 +156,23 @@ const BODY_V_VERSION_BASES: ReadonlySet<string> = new Set(['node', 'bun', 'tsx',
 const BODY_PERL_HELP_VAL_SET: ReadonlySet<string> = new Set(['-I', '-F', '-e', '-E']);
 const BODY_RUBY_HELP_VAL_SET: ReadonlySet<string> = new Set(['-I', '-r', '-C', '-F', '-K', '-E', '--encoding', '-e']);
 const BODY_PHP_HELP_VAL_SET: ReadonlySet<string> = new Set(['-c', '-d', '-z', '--php-ini', '--define', '--zend-extension', '-r']);
+const BODY_WSL_HELP_VAL_SET: ReadonlySet<string> = new Set(['-d', '--distribution', '-u', '--user', '--cd', '--shell-type']);
+const BODY_ADB_HELP_VAL_SET: ReadonlySet<string> = new Set(['-s', '-H', '-P', '-L', '-t', '-e']);
+const BODY_BATCH_HELP_VAL_SET: ReadonlySet<string> = new Set(['--load', '-cp', '--classpath', '-classpath', '-encoding', '--encoding', '-i', '-T', '-A']);
 
 function shouldSkipHelpScannerValue(base: string, rawKey: string, normKey: string, isJs: boolean, isPosixShell: boolean): boolean {
   if (shouldSkipBodyFlagValue(base, rawKey, normKey, isJs, isPosixShell)) return true;
-  if (isJs && (rawKey === '-e' || normKey === '--eval' || rawKey === '-p' || normKey === '--print' || isNodeShortEvalCluster(rawKey, base === 'bun' || base === 'deno'))) return true;
+  if (isJs && (rawKey === '-e' || normKey === '--eval' || rawKey === '-p' || normKey === '--print' || ((base === 'bun' || base === 'deno') && (rawKey === '-c' || normKey === '--config')) || isNodeShortEvalCluster(rawKey, base === 'bun' || base === 'deno'))) return true;
+  if (base === 'wsl') return BODY_WSL_HELP_VAL_SET.has(normKey);
+  if (base === 'adb') return BODY_ADB_HELP_VAL_SET.has(rawKey);
+  if (BODY_BATCH_REPLS.has(base)) return BODY_BATCH_HELP_VAL_SET.has(rawKey) || BODY_BATCH_HELP_VAL_SET.has(normKey);
   if (base === 'perl') return BODY_PERL_HELP_VAL_SET.has(rawKey) || isPerlExecShortCluster(rawKey) || isPerlValueShortCluster(rawKey);
   if (base === 'ruby') return BODY_RUBY_HELP_VAL_SET.has(rawKey) || isRubyValueShortCluster(rawKey);
   if (base === 'php') return BODY_PHP_HELP_VAL_SET.has(rawKey);
   if (base === 'lua') return rawKey === '-e';
   if (base === 'python' || base === 'python3') return rawKey === '-c' || rawKey === '-m';
   if (isPosixShell) return rawKey === '-c' || normKey === '--command' || (!rawKey.startsWith('--') && rawKey.startsWith('-') && !CONTAINER_SHELL_COMBINED_O_RE.test(rawKey) && rawKey.slice(1).includes('c'));
-  const pwshNorm = (base === 'pwsh' || base === 'powershell') ? normalizePwshFlagToken(normKey) : '';
-  return pwshNorm.length > 0 && !(pwshNorm.length >= 2 && '-version'.startsWith(pwshNorm)) && isPwshValueFlag(pwshNorm);
+  return false;
 }
 
 function hasBodyPreDashHelpFlag(base: string, restArgs: readonly string[]): boolean {
@@ -183,7 +193,7 @@ function hasBodyPreDashHelpFlag(base: string, restArgs: readonly string[]): bool
     if (BODY_HELP_FLAGS.has(a)) return true;
     if (a === '-v' && BODY_V_VERSION_BASES.has(base)) return true;
     if (!a.startsWith('-') && !(isPosixShell && a.startsWith('+'))) {
-      if (stopsAtPos || (isJs && !BODY_JS_SUBCMDS.has(a))) break;
+      if (stopsAtPos || (isJs && !BODY_JS_SUBCMDS.has(a) && !((base === 'bun' || base === 'deno') && a === 'repl'))) break;
       continue;
     }
     const eq = a.indexOf('=');
@@ -244,7 +254,7 @@ function extractFallbackShellTail(seg: string, preToks?: readonly string[]): str
     res = findPosixShellCAndBody(srcToks, true);
   }
   if (res.attachedBody !== undefined) return res.attachedBody.trimStart();
-  return res.bodyIdx !== -1 ? srcToks.slice(res.bodyIdx).join(' ').trimStart() : (extractPosixHerestringTail(seg, head, false) ?? seg);
+  return res.bodyIdx !== -1 ? (srcToks[res.bodyIdx] ?? '').trimStart() : (extractPosixHerestringTail(seg, head, false) ?? seg);
 }
 
 function checkSegmentReplMatch(
@@ -256,7 +266,7 @@ function checkSegmentReplMatch(
   unwrappedArgs: string[] | undefined,
 ): string | null {
   if (!REPL_BASE_SET.has(base)) return null;
-  if (prevIsPipeOrRedir || hadInputRedir || hasStdinRedirection(segRest)) {
+  if (prevIsPipeOrRedir || hadInputRedir || (pmUnwrapped && hasStdinRedirection(segRest))) {
     if (!pmUnwrapped) return hasPipedNonStdinDebuggerFlag(base, segRest) ? base : null;
     const restTokens = stripOutputRedirections(unwrappedArgs ?? []);
     const invs = [{ rawCmd: base, base, args: restTokens, isOuterSegmentHead: true }] as const;
@@ -264,14 +274,14 @@ function checkSegmentReplMatch(
       findInteractiveFlagInInvocations(invs, REPL_BASE_SET) !== null
       || findNodeInspectSubcmdInInvocations(invs) !== null
       || (base === 'lua' && hasLuaInteractiveFlag(restTokens))
-      || ((base === 'bun' || base === 'deno') && restTokens[0] === 'repl')
+      || ((base === 'bun' || base === 'deno') && isBunOrDenoRepl(restTokens))
       || hasPipedNonStdinDebuggerFlagInTokens(base, restTokens)
     ) ? base : null;
   }
   if (segRest.length === 0 || segRest === "'" || segRest === '"' || segRest === ')') return base;
   const endCode = segRest.charCodeAt(segRest.length - 1);
   const trimmedRest = (endCode === 39 || endCode === 34 || endCode === 41) ? stripTrailingCmdDelims(segRest) : segRest;
-  const rawRest = unwrappedArgs ?? (trimmedRest.length === 0 ? [] : trimmedRest.trim().split(/\s+/));
+  const rawRest = unwrappedArgs ?? (trimmedRest.length === 0 ? [] : tokenizeShellSegment(trimmedRest));
   const restTokens = stripOutputRedirections(unwrappedArgs !== undefined ? rawRest : rawRest.filter(Boolean));
   return restTokens.length === 0 || isBodySegmentInteractiveRepl(base, restTokens) ? base : null;
 }
@@ -314,20 +324,36 @@ function matchSegmentHeadCmd(
   const rawTok = seg.slice(0, wsIdx), lastCh = rawTok.length > 0 ? rawTok.charCodeAt(rawTok.length - 1) : 0;
   const cleanTok = normalizeShellCmdToken((lastCh === 39 || lastCh === 34 || lastCh === 41) ? stripTrailingCmdDelims(rawTok) : rawTok);
   const slash = Math.max(cleanTok.lastIndexOf('/'), cleanTok.lastIndexOf('\\')), rawBase = slash >= 0 ? cleanTok.slice(slash + 1) : cleanTok;
-  let base = (rawBase.includes('.') ? rawBase.replace(CMD_WIN_EXT_RE, '') : rawBase).toLowerCase(), segRest = seg.slice(wsIdx).trim();
+  let base = (rawBase.includes('.') ? rawBase.replace(CMD_WIN_EXT_RE, '') : rawBase).toLowerCase();
   if (isWinRelativeExePath(cleanTok) && !TUI_BASE_SET.has(base) && !REPL_BASE_SET.has(base)) base = cleanTok.replace(/\\(.)/g, '$1').replace(CMD_WIN_EXT_RE, '').toLowerCase();
-  const hadInputRedir = hasStdinRedirection(segRest);
-  let pmUnwrapped = false, unwrappedArgs: string[] | undefined, pmTokens: readonly string[] | undefined;
   const origBase = base;
+  if (!BODY_PM_WRAPPERS.has(origBase) && (!checkTui || !TUI_BASE_SET.has(base)) && (!checkRepl || !REPL_BASE_SET.has(base))) {
+    return { tuiCmd: null, replCmd: null };
+  }
+  let segRest = seg.slice(wsIdx).trim();
+  const origSegRest = segRest;
+  let pmUnwrapped = false, unwrappedArgs: string[] | undefined, pmTokens: readonly string[] | undefined;
   if (BODY_PM_WRAPPERS.has(origBase) && segRest.length > 0) {
     const filtered: string[] = [];
-    for (const tok of seg.split(/\s+/)) if (tok.length > 0 && !ENV_ASSIGN_RE.test(tok)) filtered.push(tok);
+    let skippingLeadingEnv = true;
+    for (const tok of tokenizeShellSegment(seg)) {
+      if (skippingLeadingEnv && ENV_ASSIGN_RE.test(tok)) continue;
+      skippingLeadingEnv = false;
+      if (tok.length > 0) filtered.push(tok);
+    }
     pmTokens = stripOutputRedirections(filtered);
-    const pm = unwrapBodyPmWrapperTokens(pmTokens);
-    if (pm !== null) { pmUnwrapped = true; base = pm.base; unwrappedArgs = pm.args; segRest = pm.args.join(' '); }
+    let curTokens: readonly string[] = pmTokens;
+    for (let hop = 0; hop < 16; hop++) {
+      const pm = unwrapBodyPmWrapperTokens(curTokens);
+      if (pm === null) break;
+      pmUnwrapped = true; base = pm.base; unwrappedArgs = pm.args; segRest = pm.args.join(' ');
+      if (!BODY_PM_WRAPPERS.has(pm.base)) break;
+      curTokens = [pm.base, ...pm.args];
+    }
   }
-  const tuiCmd = checkTui && TUI_BASE_SET.has(base) ? base : null;
+  const tuiCmd = checkTui && TUI_BASE_SET.has(base) && !isTuiNonInteractiveForm(base, unwrappedArgs ?? stripOutputRedirections(tokenizeShellSegment(segRest))) ? base : null;
   if (tuiCmd !== null || !checkRepl) return { tuiCmd, replCmd: null };
+  const hadInputRedir = hasStdinRedirection(origSegRest);
   if (pmTokens !== undefined && !hadInputRedir && !prevIsPipeOrRedir && origBase === 'bun' && isBodySegmentInteractiveRepl('bun', pmTokens.slice(1))) {
     return { tuiCmd: null, replCmd: 'bun' };
   }
@@ -339,6 +365,7 @@ export function findBlockedTuiOrReplInBody(body: string, mode: 'tui' | 'repl', i
   return mode === 'tui' ? res.tuiCmd : res.replCmd;
 }
 
+// [BOUNDARY]: Caps recursive `$(...)` shell-segment scanning at `depth < 6` and returns early on first blocked TUI command.
 export function findBlockedTuiAndReplInBody(body: string, checkTui: boolean, checkRepl: boolean, depth = 0, isPwsh = false): { tuiCmd: string | null; replCmd: string | null } {
   const len = body.length;
   let segStart = 0, replCmd: string | null = null;
@@ -365,16 +392,6 @@ export function findBlockedTuiAndReplInBody(body: string, checkTui: boolean, che
 
 export const PM_WATCH_FAST_RE = /\b(?:nodemon|ts-node-dev|watch)\b/i;
 
-function isPrePositionalWatchHelp(args: readonly string[]): boolean {
-  for (let i = 0; i < args.length; i++) {
-    const a = args[i];
-    if (a === '--help' || a === '--version' || a === '-h' || a === '-v') return true;
-    if (a === undefined || a === '--' || !a.startsWith('-')) return false;
-    if (a === '-n' || a === '--interval') i++;
-  }
-  return false;
-}
-
 export function findPmWrappedWatchInBody(body: string): string | null {
   if (!PM_WATCH_FAST_RE.test(body)) return null;
   for (const seg of splitUnquotedShellSegments(body)) {
@@ -382,10 +399,15 @@ export function findPmWrappedWatchInBody(body: string): string | null {
     const tokens = expandAttachedWrapperTokens(tokenizeShellSegment(seg));
     const cmdIdx = findUnwrappedBodyCmdIndex(tokens), rawCmd = tokens[cmdIdx];
     if (rawCmd === undefined || !BODY_PM_WRAPPERS.has(extractSlashCmdBase(rawCmd))) continue;
-    const pm = unwrapBodyPmWrapperTokens(tokens.slice(cmdIdx));
-    if (pm === null) continue;
-    if (pm.base === 'nodemon' || pm.base === 'ts-node-dev') return pm.base;
-    if (pm.base === 'watch' && pm.args.length > 0 && !isPrePositionalWatchHelp(pm.args)) return 'watch';
+    let curTokens: readonly string[] = tokens.slice(cmdIdx);
+    for (let hop = 0; hop < 16; hop++) {
+      const pm = unwrapBodyPmWrapperTokens(curTokens);
+      if (pm === null) break;
+      if ((pm.base === 'nodemon' || pm.base === 'ts-node-dev') && !isPrePositionalWatchHelp(pm.args)) return pm.base;
+      if (pm.base === 'watch' && pm.args.length > 0 && !isPrePositionalWatchHelp(pm.args)) return 'watch';
+      if (!BODY_PM_WRAPPERS.has(pm.base)) break;
+      curTokens = [pm.base, ...pm.args];
+    }
   }
   return null;
 }

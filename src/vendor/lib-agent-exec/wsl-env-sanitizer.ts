@@ -11,6 +11,7 @@ export function isWslEnvCommand(tok: string): boolean {
   return path.posix.basename(norm) === 'env';
 }
 
+// [INTENT]: Lex GNU `env -S` split strings (`\'`/`\\` inside single quotes, `#` comments only at token start).
 export function tokenizeEnvSplitString(raw: string): string[] {
   const tokens: string[] = [];
   let cur = '';
@@ -31,7 +32,7 @@ export function tokenizeEnvSplitString(raw: string): string[] {
     if (ch === '\\' && i + 1 < raw.length) {
       const next = raw.charAt(i + 1);
       i++;
-      if (quote === '' && Object.hasOwn(ENV_SPLIT_ESCAPE_MAP, next)) {
+      if (quote === '' && next === '_') {
         if (hasTok) { tokens.push(cur); cur = ''; hasTok = false; }
         continue;
       }
@@ -77,6 +78,7 @@ function sanitizeSplitArgValue(rawSplit: string, envPair: string, clearsEnv: boo
 }
 
 function matchGnuEnvLongFlag(flagHead: string): 'ignore-env' | 'unset' | 'split-string' | 'chdir' | 'argv0' | null {
+  // [INVARIANT]: `>= 10` (`--ignore-e`) is the shortest unambiguous GNU `getopt_long` prefix for `--ignore-environment` without colliding with `--ignore-signal`.
   if (flagHead.length >= 10 && '--ignore-environment'.startsWith(flagHead)) return 'ignore-env';
   if (flagHead.length >= 3 && '--unset'.startsWith(flagHead)) return 'unset';
   if (flagHead.length >= 3 && '--split-string'.startsWith(flagHead)) return 'split-string';
@@ -102,6 +104,10 @@ function handleShortEnvCluster(
     if (ch === 'i') { state.clearsEnv = true; state.handledViaSplit = false; kept.push('i'); continue; }
     if (ch === 'S') {
       const attached = chars.slice(k + 1);
+      if (attached.length === 0 && idxRef.idx + 1 >= tokens.length) {
+        out.push(`-${kept.join('')}S`);
+        return true;
+      }
       const rawSplit = attached.length > 0 ? attached : (tokens[++idxRef.idx] ?? '');
       const inner = sanitizeSplitArgValue(rawSplit, envPair, state.clearsEnv, depth);
       if (state.clearsEnv) state.handledViaSplit = true;
@@ -112,6 +118,10 @@ function handleShortEnvCluster(
     }
     if (ch === 'C' || ch === 'u' || ch === 'a') {
       const attached = chars.slice(k + 1);
+      if (attached.length === 0 && idxRef.idx + 1 >= tokens.length) {
+        out.push(`-${kept.join('')}${ch}`);
+        return true;
+      }
       const operand = attached.length > 0 ? attached : (tokens[++idxRef.idx] ?? '');
       if (ch === 'u' && (operand === 'AGENT_EXEC_WSL_UUID' || operand.includes('$'))) {
         if (kept.length > 0) out.push(`-${kept.join('')}`);
@@ -143,6 +153,7 @@ function consumeLongEnvOption(
   if (longKind === null) return false;
   if (longKind === 'ignore-env') { state.clearsEnv = true; state.handledViaSplit = false; out.push(a); return true; }
   if (longKind === 'unset') {
+    if (eqIdx === -1 && idxRef.idx + 1 >= cur.length) { out.push(a); return true; }
     const target = eqIdx === -1 ? (cur[++idxRef.idx] ?? '') : a.slice(eqIdx + 1);
     if (target !== 'AGENT_EXEC_WSL_UUID' && !target.includes('$')) {
       if (eqIdx === -1) out.push(a, target); else out.push(a);
@@ -150,13 +161,17 @@ function consumeLongEnvOption(
     return true;
   }
   if (longKind === 'split-string') {
+    if (eqIdx === -1 && idxRef.idx + 1 >= cur.length) { out.push(a); return true; }
     const rawSplit = eqIdx === -1 ? (cur[++idxRef.idx] ?? '') : a.slice(eqIdx + 1);
     const inner = sanitizeSplitArgValue(rawSplit, envPair, state.clearsEnv, depth);
     if (state.clearsEnv) state.handledViaSplit = true;
     if (eqIdx === -1) out.push(a, inner); else out.push(`${flagHead}=${inner}`);
     return true;
   }
-  if (eqIdx === -1) out.push(a, cur[++idxRef.idx] ?? ''); else out.push(a);
+  if (eqIdx === -1) {
+    if (idxRef.idx + 1 >= cur.length) out.push(a);
+    else out.push(a, cur[++idxRef.idx] ?? '');
+  } else out.push(a);
   return true;
 }
 

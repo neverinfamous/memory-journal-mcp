@@ -111,11 +111,12 @@ function matchPsActionCommonParam(
   return PS_ACTION_PREFERENCES.has(nextLower) ? { paramName: lower, prefValue: nextLower, consumeCount: 2 } : null;
 }
 
-function hasNoMessagesFlagBeforeDoubleDash(args: readonly string[]): boolean {
+export function hasNoMessagesFlagBeforeDoubleDash(args: readonly string[], rgValueFlags: ReadonlySet<string>): boolean {
   for (let i = 0; i < args.length; i++) {
     const a = args[i];
-    if (a === '--') break;
+    if (a === undefined || a === '--') break;
     if (a === '--no-messages') return true;
+    if (a.startsWith('-') && inspectCombinedShortFlag('rg', a, rgValueFlags).takesSeparateValue) i++;
   }
   return false;
 }
@@ -162,7 +163,7 @@ export function stripRipgrepPsCommonParams(
   }
   if (cleaned === null) return { args, stripped: false, injectedNoMessages: false };
   let injectedNoMessages = false;
-  if (silenceMessages && !hasNoMessagesFlagBeforeDoubleDash(cleaned)) {
+  if (silenceMessages && !hasNoMessagesFlagBeforeDoubleDash(cleaned, rgValueFlags)) {
     cleaned.unshift('--no-messages');
     injectedNoMessages = true;
   }

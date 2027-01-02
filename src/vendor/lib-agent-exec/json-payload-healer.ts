@@ -1,8 +1,10 @@
 // @ts-nocheck
+import { sanitizeBannerToken } from './ansi.js';
 import { tryPowershellObject } from './json-powershell-object.js';
 import { tryParse, tryTokenAwareJson, stripTrailingCommasOutsideStrings } from './json-token-scan.js';
 
-const KNOWN_PAYLOAD_KEYS = [
+// [INVARIANT]: Enumerates recognized payload keys for JSON healing; must stay in parity with `PayloadSchema` in `src/schema.ts`.
+export const KNOWN_PAYLOAD_KEYS: readonly string[] = [
   'type', 'command', 'args', 'cwd', 'env', 'stdin', 'stdoutFile', 'stderrFile',
   'maxBuffer', 'truncateOutputLength', 'keepPayload', 'bypassInterceptors',
   'timeoutMs', 'stallTimeoutMs', 'expectJsonEnvelope', 'integrationContext',
@@ -101,14 +103,18 @@ function decodeSingleQuotedInterior(raw: string): string {
   });
 }
 
+const QUOTE_SCAN_RE = /["']/g;
+
 function findClosingQuoteIndex(source: string, startAfterOpen: number, quoteCode: number): number {
-  for (let i = startAfterOpen; i < source.length; i++) {
-    const code = source.charCodeAt(i);
-    if (code === 92) {
-      i += 1;
-      continue;
-    }
-    if (code === quoteCode) return i;
+  const quote = quoteCode === 34 ? '"' : "'";
+  let pos = startAfterOpen;
+  while (pos < source.length) {
+    const idx = source.indexOf(quote, pos);
+    if (idx === -1) return -1;
+    let slashes = 0;
+    for (let k = idx - 1; k >= startAfterOpen && source.charCodeAt(k) === 92; k--) slashes += 1;
+    if ((slashes & 1) === 0) return idx;
+    pos = idx + 1;
   }
   return -1;
 }
@@ -125,13 +131,11 @@ function convertSingleQuotedTokens(source: string, stripCommas = true): string {
   if (!source.includes("'")) return stripCommas ? stripTrailingCommasOutsideStrings(source) : source;
   const parts: string[] = [];
   let cursor = 0;
-  let i = 0;
-  while (i < source.length) {
+  QUOTE_SCAN_RE.lastIndex = 0;
+  let match: RegExpExecArray | null;
+  while ((match = QUOTE_SCAN_RE.exec(source)) !== null) {
+    const i = match.index;
     const ch = source.charCodeAt(i);
-    if (ch !== 34 && ch !== 39) {
-      i += 1;
-      continue;
-    }
     const closeIdx = findClosingQuoteIndex(source, i + 1, ch);
     if (closeIdx === -1) break;
     if (ch === 39) {
@@ -143,7 +147,7 @@ function convertSingleQuotedTokens(source: string, stripCommas = true): string {
       parts.push(encoded);
       cursor = closeIdx + 1;
     }
-    i = closeIdx + 1;
+    QUOTE_SCAN_RE.lastIndex = closeIdx + 1;
   }
   if (parts.length === 0) return stripCommas ? stripTrailingCommasOutsideStrings(source) : source;
   if (cursor < source.length) parts.push(source.slice(cursor));
@@ -151,12 +155,12 @@ function convertSingleQuotedTokens(source: string, stripCommas = true): string {
   return stripCommas ? stripTrailingCommasOutsideStrings(replaced) : replaced;
 }
 
+// [INVARIANT]: Never synthesize NUL bytes: '\x00' is left unchanged here so escapeStrayBackslashes keeps '\0' and '\x00'
+// as literal backslash sequences (PayloadSchema rejects NULs).
 function healHexEscape(match: string, hex: string): string {
   return hex === '00' ? match : `\\u00${hex}`;
 }
 
-// [INVARIANT]: Never synthesize NUL bytes: '\0' and '\x00' are left for the invalid-backslash pass, which keeps them
-// as literal backslash sequences (PayloadSchema rejects NULs).
 function escapeStrayBackslashes(input: string): string {
   return input.replace(STRAY_BACKSLASH_RE, (match, validEscape) => (
     validEscape !== undefined ? match : '\\\\'
@@ -168,17 +172,20 @@ const JSON_INNER_CTRL_RE = /\r\n|[\r\n\t]/g;
 
 function healJsonStringInner(inner: string): string {
   if (!JSON_INNER_ESCAPE_RE.test(inner)) return inner;
-  const ctrlHealed = inner.replace(JSON_INNER_CTRL_RE, (m) => (m === '\t' ? '\\t' : '\\n'));
-  if (!inner.includes('\\')) return ctrlHealed;
-  const hexHealed = ctrlHealed.includes('\\x')
-    ? ctrlHealed.replace(HEX_ESCAPE_RE, (m, hex: string | undefined) => (
-      hex === undefined ? m : healHexEscape(m, hex)
-    ))
-    : ctrlHealed;
-  return escapeStrayBackslashes(hexHealed);
+  let current = inner;
+  if (current.includes('\\')) {
+    const hexHealed = current.includes('\\x')
+      ? current.replace(HEX_ESCAPE_RE, (m, hex: string | undefined) => (
+        hex === undefined ? m : healHexEscape(m, hex)
+      ))
+      : current;
+    current = escapeStrayBackslashes(hexHealed);
+  }
+  return current.replace(JSON_INNER_CTRL_RE, (m) => (m === '\t' ? '\\t' : (m === '\r' ? '\\r' : '\\n')));
 }
 
 function healQuotedJsonStrings(source: string): string {
+  if (!JSON_INNER_ESCAPE_RE.test(source)) return source;
   let parts: string[] | null = null;
   let cursor = 0;
   let pos = 0;
@@ -251,7 +258,7 @@ function tryHealTemplateBackticks(trimmed: string): unknown {
     return tryParse(candidate);
   } catch (err: unknown) {
     if (!(err instanceof SyntaxError)) {
-      console.error(`⚠️ Template backtick heal error: ${err instanceof Error ? err.message : String(err)}`);
+      console.error(`⚠️ Template backtick heal error: ${sanitizeBannerToken(err instanceof Error ? err.message : String(err))}`);
     }
     return undefined;
   }
@@ -294,6 +301,7 @@ function hasUnquotedInvalidJsonValueStart(source: string): boolean {
   return false;
 }
 
+// [BOUNDARY]: Ordered JSON repair passes with `depth < 2` quote-unwrap cap; returns plain object or `null` (never arrays/primitives).
 export function tryHealJsonPayload(rawJson: string, depth = 0): unknown {
   const trimmed = stripMarkdownFence(rawJson.trim());
   let value = looksLikeJsonObjectStart(trimmed) ? tryParse(trimmed) : undefined;
@@ -328,7 +336,7 @@ export function tryHealJsonPayload(rawJson: string, depth = 0): unknown {
     if (typeof value === 'object' && value !== null && !Array.isArray(value)) return value;
   }
 
-  if (!hasSingleQuotedKey && keyQuoted.includes("'")) {
+  if ((!hasSingleQuotedKey || keyQuoted !== commaStripped) && keyQuoted.includes("'")) {
     const sqFromQuoted = convertSingleQuotedTokens(keyQuoted, false);
     if (sqFromQuoted !== keyQuoted) {
       value = tryParse(sqFromQuoted);

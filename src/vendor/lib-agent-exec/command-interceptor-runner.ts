@@ -1,4 +1,5 @@
 // @ts-nocheck
+// [INTENT]: Dispatches built-in/custom command interceptors and runs wrapped inner-command shadow checks.
 import { WRAPPER_OR_PM_CHAIN_SET, parseEnvSplitFlagArg } from './argv/tool-specs.js';
 import { convertToWslPath } from './command-utils.js';
 import {
@@ -12,6 +13,7 @@ import {
 } from './interceptors/index.js';
 import { pmExecRewrittenToBunPayloads } from './interceptors/package-manager-js-rewrites.js';
 import { unwrapShellWrapperChain } from './interceptors/repl-tui-constants.js';
+import { exitBlockedInterceptor } from './interceptors/utils.js';
 import type { ExecPayload } from './schema.js';
 import { ANSI_RESET, ANSI_WARN } from './ansi.js';
 
@@ -31,7 +33,8 @@ function dispatchSingleCommandInterceptors(ctx: ExecutionContext, runSystem: boo
   replTuiInterceptor(ctx);
 }
 
-function runWrappedInnerInterceptors(ctx: ExecutionContext): void {
+// [SIDE-EFFECT]: Exits via `exitWithError` (or `exitBlockedInterceptor(1)`) when wrapper nesting exceeds 16 levels.
+function runWrappedInnerInterceptors(ctx: ExecutionContext, exitWithError?: (message: string) => never): void {
   if (ctx.payload.type !== 'command') return;
   const origBase = (ctx.cmdBasename.includes('/') || ctx.cmdBasename.includes('\\')
     ? ctx.cmdBasename.replace(/^.*[/\\]/, '')
@@ -39,8 +42,12 @@ function runWrappedInnerInterceptors(ctx: ExecutionContext): void {
   if (!WRAPPER_OR_PM_CHAIN_SET.has(origBase)) return;
   const unwrapped = unwrapShellWrapperChain(origBase, ctx.args, pmExecRewrittenToBunPayloads.has(ctx.payload) ? true : 'exec-only');
   if (unwrapped.truncated === true) {
-    console.error(`\n${ANSI_WARN}   🛠️ AUTONOMOUS HEALING: Blocked excessively nested command wrapper chain (>16 levels). Simplify the invocation.${ANSI_RESET}`);
-    process.exit(1);
+    const msg = 'Blocked excessively nested command wrapper chain (>16 levels). Simplify the invocation.';
+    if (exitWithError) {
+      exitWithError(msg);
+    }
+    console.error(`\n${ANSI_WARN}   🛠️ AUTONOMOUS HEALING: ${msg}${ANSI_RESET}`);
+    exitBlockedInterceptor(1);
   }
   if (unwrapped.cmdBasename === origBase || unwrapped.cmdBasename.length === 0) return;
   const innerOffset = ctx.args.length - unwrapped.args.length;
@@ -84,19 +91,19 @@ function runWrappedInnerInterceptors(ctx: ExecutionContext): void {
       const v = shadowCtx.envOverrides[k];
       if (v !== undefined && ctx.envOverrides[k] !== v) ctx.envOverrides[k] = v;
     }
-    if (!isWslWrapper && shadowPayload.target === 'wsl2') ctx.payload.target = 'wsl2';
+    if (innerMatchesSlice && !isWslWrapper && shadowPayload.target === 'wsl2') ctx.payload.target = 'wsl2';
     if (innerMatchesSlice && !hasOuterDirFlag && cwdChanged && shadowPayload.cwd !== undefined && (!isWslWrapper || ctx.payload.target === 'wsl2')) ctx.payload.cwd = shadowPayload.cwd;
     if (shadowPayload.timeoutMs !== undefined && ctx.payload.timeoutMs !== 0 && (ctx.payload.timeoutMs === undefined || shadowPayload.timeoutMs > ctx.payload.timeoutMs)) ctx.payload.timeoutMs = shadowPayload.timeoutMs;
     if (shadowPayload.bypassInterceptors !== undefined) ctx.payload.bypassInterceptors = shadowPayload.bypassInterceptors;
   }
 }
 
-function runBuiltInInterceptors(ctx: ExecutionContext, initialInterceptedBase: string): void {
+function runBuiltInInterceptors(ctx: ExecutionContext, initialInterceptedBase: string, exitWithError?: (message: string) => never): void {
   const currentBase = ctx.cmdBasename.replace(CMD_EXT_STRIP_RE, '');
   const hasTemplateOverride = ctx.payload.templateOverride !== undefined;
   const isCmdRewrite = ctx.payload.type === 'command' && currentBase !== initialInterceptedBase && !SHELL_RUNNER_SET.has(currentBase);
   dispatchSingleCommandInterceptors(ctx, hasTemplateOverride || isCmdRewrite);
-  runWrappedInnerInterceptors(ctx);
+  runWrappedInnerInterceptors(ctx, exitWithError);
 }
 
 export function runCommandInterceptors(
@@ -104,20 +111,22 @@ export function runCommandInterceptors(
   callerBypassed: boolean,
   isNestedAgentExec: boolean,
   initialInterceptedBase: string,
+  exitWithError?: (message: string) => never,
 ): void {
   if (!isNestedAgentExec && !callerBypassed) {
     if (ctx.payload.templateOverride !== undefined && (ctx.payload.type === 'command' || ctx.payload.type === 'script')) {
       const shadowPayload: ExecPayload = { ...ctx.payload, type: 'command', command: ctx.cmdBasename, args: [...ctx.args] };
-      const shadowCtx: ExecutionContext = { ...ctx, payload: shadowPayload };
-      runBuiltInInterceptors(shadowCtx, '');
+      const shadowCtx: ExecutionContext = { ...ctx, payload: shadowPayload, args: shadowPayload.args ?? [] };
+      runBuiltInInterceptors(shadowCtx, '', exitWithError);
       ctx.cmdBasename = shadowCtx.cmdBasename;
       ctx.args = shadowCtx.args;
+      ctx.payload.args = ctx.args;
       ctx.payload.target = shadowPayload.target;
       ctx.payload.cwd = shadowPayload.cwd;
       if (shadowPayload.timeoutMs !== undefined && ctx.payload.timeoutMs !== 0 && (ctx.payload.timeoutMs === undefined || shadowPayload.timeoutMs > ctx.payload.timeoutMs)) ctx.payload.timeoutMs = shadowPayload.timeoutMs;
       if (shadowPayload.bypassInterceptors !== undefined) ctx.payload.bypassInterceptors = shadowPayload.bypassInterceptors;
     } else {
-      runBuiltInInterceptors(ctx, initialInterceptedBase);
+      runBuiltInInterceptors(ctx, initialInterceptedBase, exitWithError);
     }
   }
   for (const interceptor of customInterceptors) interceptor(ctx);

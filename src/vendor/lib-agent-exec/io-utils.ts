@@ -2,6 +2,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { Writable } from 'node:stream';
+import { StringDecoder } from 'node:string_decoder';
 import { hasUnsafeWin32PathSyntax, openSafeOutputStreamFd } from './path-safety.js';
 import { type ExecPayload } from './schema.js';
 import { renderWebhookTemplate } from './webhook-template.js';
@@ -59,7 +60,7 @@ export function createConfiguredOutputStream(
       else console.error(`❌ ${kind} File Stream Error: ${errMsg}. Agent execution will continue, but output capturing to file may be incomplete.`);
       stream.destroy();
     });
-    if (!isJson) console.error(`\n${ANSI_OK}✅ ${kind} successfully streaming to ${redactTelemetryText(expanded)}${ANSI_RESET}`);
+    if (!isJson) console.error(`\n${ANSI_OK}✅ ${kind} successfully streaming to ${redactTelemetryText(expanded).replace(/[\r\n]+/g, ' ')}${ANSI_RESET}`);
     return stream;
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err);
@@ -293,7 +294,7 @@ function dispatchWebhookChunk(
   filePath: string,
   payload: ExecPayload,
   kind: 'STDOUT' | 'STDERR',
-  data: Buffer,
+  data: Buffer | string,
   inFlightReqs: Set<Promise<void>>,
   pinnedTargetPromise: Promise<Awaited<ReturnType<typeof resolvePinnedWebhookTarget>>>,
   config: WebhookStreamConfig,
@@ -301,7 +302,7 @@ function dispatchWebhookChunk(
   const req = (async (): Promise<void> => {
     let bodyPayload: string | Uint8Array = data;
     if (payload.webhookPayloadTemplate) {
-      const chunkStr = data.toString('utf8');
+      const chunkStr = typeof data === 'string' ? data : data.toString('utf8');
       bodyPayload = renderWebhookTemplate(
         payload.webhookPayloadTemplate,
         'integrationContext' in payload ? payload.integrationContext : null,
@@ -332,6 +333,7 @@ function dispatchWebhookChunk(
 const MAX_IN_FLIGHT_WEBHOOK_CHUNKS = 8;
 const MAX_WEBHOOK_BATCH_BYTES = 256 * 1024;
 
+// [BOUNDARY]: Streams stdout/stderr via SSRF-pinned DNS with bounded batch size (`MAX_WEBHOOK_BATCH_BYTES`) and in-flight cap (`MAX_IN_FLIGHT_WEBHOOK_CHUNKS`).
 export function createWebhookStream(filePath: string, payload: ExecPayload, kind: 'STDOUT' | 'STDERR' = 'STDOUT'): Writable {
   let buffer: Buffer[] = [];
   let bufferedBytes = 0;
@@ -339,6 +341,7 @@ export function createWebhookStream(filePath: string, payload: ExecPayload, kind
   const inFlightReqs = new Set<Promise<void>>();
   const webhookConfig = buildWebhookStreamConfig(payload);
   const pinnedTargetPromise = resolvePinnedWebhookTarget(filePath, webhookConfig.timeoutMs);
+  const utf8Decoder = payload.webhookPayloadTemplate ? new StringDecoder('utf8') : null;
 
   const clearFlushTimer = (): void => {
     if (timer) {
@@ -346,13 +349,20 @@ export function createWebhookStream(filePath: string, payload: ExecPayload, kind
       timer = null;
     }
   };
-  const sendChunk = (data: Buffer): Promise<void> => dispatchWebhookChunk(filePath, payload, kind, data, inFlightReqs, pinnedTargetPromise, webhookConfig);
-  const flushBuffered = (): Promise<void> | null => {
+  const sendChunk = (data: Buffer | string): Promise<void> => dispatchWebhookChunk(filePath, payload, kind, data, inFlightReqs, pinnedTargetPromise, webhookConfig);
+  const flushBuffered = (flushDecoder = false): Promise<void> | null => {
     clearFlushTimer();
-    if (buffer.length === 0) return null;
+    if (buffer.length === 0) {
+      const tail = flushDecoder && utf8Decoder !== null ? utf8Decoder.end() : '';
+      return tail.length > 0 ? sendChunk(tail) : null;
+    }
     const data = Buffer.concat(buffer);
     buffer = [];
     bufferedBytes = 0;
+    if (utf8Decoder !== null) {
+      const decoded = utf8Decoder.write(data) + (flushDecoder ? utf8Decoder.end() : '');
+      return decoded.length > 0 ? sendChunk(decoded) : null;
+    }
     return sendChunk(data);
   };
 
@@ -376,7 +386,7 @@ export function createWebhookStream(filePath: string, payload: ExecPayload, kind
     final(callback) {
       clearFlushTimer();
       const finish = (): void => {
-        const flushed = flushBuffered();
+        const flushed = flushBuffered(true);
         if (flushed !== null) {
           void flushed.finally(() => callback());
           return;

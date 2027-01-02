@@ -119,7 +119,13 @@ function healMcpConfigPaths(args: string[], skip: ReadonlySet<number>, cwd: stri
     const resolved = path.isAbsolute(hostRaw) ? path.normalize(hostRaw) : path.resolve(cwd, hostRaw);
     if (hasUnsafeWin32PathSyntax(resolved) || statPathKind(resolved, cache) !== null) continue;
     const sep = arg.includes('\\') && !arg.includes('/') ? '\\' : '/';
-    args[index] = arg.replace(MCP_CONFIG_SEP_RE, `.gemini${sep}antigravity-ide${sep}mcp_config.json`);
+    const candidateArg = arg.replace(MCP_CONFIG_SEP_RE, `.gemini${sep}antigravity-ide${sep}mcp_config.json`);
+    const candidateRaw = stripEdgeQuotes(candidateArg);
+    if (hasUnsafeWin32PathSyntax(candidateRaw)) continue;
+    const candidateHost = normalizeMntPathForHost(candidateRaw);
+    const candidateResolved = path.isAbsolute(candidateHost) ? path.normalize(candidateHost) : path.resolve(cwd, candidateHost);
+    if (hasUnsafeWin32PathSyntax(candidateResolved) || !isPathContained(candidateResolved, path.dirname(resolved)) || statPathKind(candidateResolved, cache) === null || !isRealPathContained(candidateResolved, path.dirname(resolved), cache.realpaths, cache)) continue;
+    args[index] = candidateArg;
     syncArgs();
     console.error(`\n${ANSI_WARN}   💡 AGENT HINT: 'mcp_config.json' is located in '.gemini/antigravity-ide/mcp_config.json', not directly under '.gemini'.\n   🛠️ AUTONOMOUS HEALING: Auto-correcting path to .gemini/antigravity-ide/mcp_config.json... (Frictionless Recovery)${ANSI_RESET}`);
   }
@@ -376,6 +382,24 @@ function healFileToolArgs(args: string[], base: string, cwd: string, skip: Set<n
   }
 }
 
+const SED_IN_PLACE_SHORT_RE = /^-[a-zA-Z]*i/;
+
+function isWriteCapableInvocation(base: string, args: readonly string[]): boolean {
+  for (const a of args) {
+    if (a === '--') break;
+    if (base === 'sed') {
+      if (a === '--in-place' || a.startsWith('--in-place=') || (!a.startsWith('--') && SED_IN_PLACE_SHORT_RE.test(a))) return true;
+    } else if (base === 'prettier') {
+      if (a === '--write' || a === '-w') return true;
+    } else if (base === 'eslint') {
+      if (a === '--fix' || a === '--fix-dry-run' || a === '--fix-type' || a.startsWith('--fix-type=')) return true;
+    } else if (base === 'awk' && (a === '-i' || a.startsWith('-i') || a === '--include' || a.startsWith('--include='))) {
+      return true;
+    }
+  }
+  return false;
+}
+
 export function healPathHallucinations(ctx: ExecutionContext): void {
   const rawPayloadCwd = ctx.payload.cwd !== undefined && ctx.payload.cwd.length > 0
     ? stripEdgeQuotes(ctx.payload.cwd.trim())
@@ -413,6 +437,8 @@ export function healPathHallucinations(ctx: ExecutionContext): void {
   skipFlagValues(base, args, skip);
   if (base === 'bun' && skipBunPositionals(args, skip)) return;
   if (base === 'node') skipNodeTail(args, skip);
+  // [INVARIANT]: Fuzzy neighbor/synonym/extension/backup/MCP-config healing must never retarget a write-capable invocation (`sed -i`, `prettier --write`, `eslint --fix`, `awk -i inplace`) to a file the caller never named.
+  if (isWriteCapableInvocation(base, args)) return;
   const probeCache = createPathProbeCache();
   healBackupPaths(args, skip, cwd, syncArgs, probeCache);
   healMcpConfigPaths(args, skip, cwd, syncArgs, probeCache);

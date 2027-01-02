@@ -101,6 +101,7 @@ export function healStrippedSqlTemplateLiterals(code: string, deferredLogs?: str
   let healedCount = 0;
   const scanState = createCodeScanState();
   const lastCloseParenIdx = code.lastIndexOf(')');
+  // [BOUNDARY]: Bounds cumulative scanning across unclosed `.exec(`/`.prepare(` calls.
   let totalSqlScanBudget = 16_384;
   SQL_HEAL_JUMP_RE.lastIndex = 0;
   let m: RegExpExecArray | null;

@@ -1,4 +1,5 @@
 // @ts-nocheck
+// [INTENT]: Shared shell/shim detection, flag inspection, and re-exports for path/regex/quote/JSON/env helpers.
 import path from 'node:path';
 import fs from 'node:fs';
 import {
@@ -10,10 +11,11 @@ import {
   tokenizeArgs,
 } from './argv/tool-specs.js';
 import { isExistingWindowsCommandFile, resolveWindowsCommand } from './command-env-utils.js';
+import { sanitizeBannerToken } from './ansi.js';
 
 export { tokenizeArgs };
 
-export { formatForCmdExe, convertToWslPath, convertToWindowsPath } from './path-convert.js';
+export { formatForCmdExe, convertToWslPath, convertToWindowsPath, WSL_MNT_DRIVE_RE } from './path-convert.js';
 export { healRegexPattern, sanitizeWslRegex } from './regex-healer.js';
 export { healFragmentedQuotes } from './quote-healer.js';
 export { tryHealJsonPayload } from './json-payload-healer.js';
@@ -44,7 +46,7 @@ export interface NodeCmdShimResolution {
   nodePath?: string;
 }
 
-const NODE_CMD_SHIM_CACHE = new Map<string, { mtimeMs: number; checkedAt: number; result: NodeCmdShimResolution | null }>();
+const NODE_CMD_SHIM_CACHE = new Map<string, { mtimeMs: number; size: number; checkedAt: number; result: NodeCmdShimResolution | null }>();
 const NODE_CMD_SHIM_CACHE_LIMIT = 128;
 const NODE_CMD_SHIM_TTL_MS = 2000;
 
@@ -68,9 +70,10 @@ function parseNodeCmdShimContent(content: string, shimDir: string): NodeCmdShimR
   const nodeExe = findShimNodeExe(shimDir);
   if (nodeExe === null) return null;
   const nodePathMatch = /@?SET\s+"NODE_PATH=([^"\r\n]+)"/i.exec(content);
+  const shimDirWithSep = shimDir.endsWith(path.sep) ? shimDir : `${shimDir}${path.sep}`;
   const rawNodePath = nodePathMatch?.[1]
     ?.replace(/%NODE_PATH%/gi, '')
-    .replace(/%(?:~dp0|dp0%)/gi, shimDir)
+    .replace(/%(?:~dp0|dp0%)\\?/gi, () => shimDirWithSep)
     .split(';')
     .map(seg => seg.trim())
     .filter(seg => seg.length > 0 && !seg.includes('%'))
@@ -86,7 +89,7 @@ function parseNodeCmdShimContent(content: string, shimDir: string): NodeCmdShimR
  */
 export function resolveNodeCmdShim(cmd: string): NodeCmdShimResolution | null {
   if (process.platform !== 'win32' || !cmd.toLowerCase().endsWith('.cmd')) return null;
-  const cacheKey = cmd.toLowerCase();
+  const cacheKey = path.resolve(cmd).toLowerCase();
   const bypassTtl = process.env['NODE_ENV'] === 'test' && process.env['BENCHMARK'] !== 'true';
   const now = bypassTtl ? 0 : Date.now();
   const cached = NODE_CMD_SHIM_CACHE.get(cacheKey);
@@ -99,18 +102,18 @@ export function resolveNodeCmdShim(cmd: string): NodeCmdShimResolution | null {
   } catch (err: unknown) {
     const code = err !== null && typeof err === 'object' && 'code' in err ? err.code : undefined;
     if (code !== 'ENOENT' && code !== 'ENOTDIR') {
-      console.error(`⚠️ Node shim stat warning (${cmd}): ${err instanceof Error ? err.message : String(err)}`);
+      console.error(`⚠️ Node shim stat warning (${sanitizeBannerToken(cmd)}): ${sanitizeBannerToken(err instanceof Error ? err.message : String(err))}`);
     }
     return null;
   }
   if (st === undefined || !st.isFile() || st.size > 8192) {
     if (!bypassTtl) {
       if (NODE_CMD_SHIM_CACHE.size >= NODE_CMD_SHIM_CACHE_LIMIT) NODE_CMD_SHIM_CACHE.clear();
-      NODE_CMD_SHIM_CACHE.set(cacheKey, { mtimeMs: st?.mtimeMs ?? -1, checkedAt: now, result: null });
+      NODE_CMD_SHIM_CACHE.set(cacheKey, { mtimeMs: st?.mtimeMs ?? -1, size: st?.size ?? -1, checkedAt: now, result: null });
     }
     return null;
   }
-  if (cached !== undefined && cached.mtimeMs === st.mtimeMs) {
+  if (cached !== undefined && cached.mtimeMs === st.mtimeMs && cached.size === st.size) {
     cached.checkedAt = now;
     return cached.result;
   }
@@ -121,12 +124,12 @@ export function resolveNodeCmdShim(cmd: string): NodeCmdShimResolution | null {
   } catch (err: unknown) {
     const code = err !== null && typeof err === 'object' && 'code' in err ? err.code : undefined;
     if (code !== 'ENOENT') {
-      console.error(`⚠️ Node shim read warning (${cmd}): ${err instanceof Error ? err.message : String(err)}`);
+      console.error(`⚠️ Node shim read warning (${sanitizeBannerToken(cmd)}): ${sanitizeBannerToken(err instanceof Error ? err.message : String(err))}`);
     }
     result = null;
   }
   if (NODE_CMD_SHIM_CACHE.size >= NODE_CMD_SHIM_CACHE_LIMIT) NODE_CMD_SHIM_CACHE.clear();
-  NODE_CMD_SHIM_CACHE.set(cacheKey, { mtimeMs: st.mtimeMs, checkedAt: now, result });
+  NODE_CMD_SHIM_CACHE.set(cacheKey, { mtimeMs: st.mtimeMs, size: st.size, checkedAt: now, result });
   return result;
 }
 
@@ -209,12 +212,12 @@ function hasFlagValueEntry(valueFlags: readonly string[] | ReadonlySet<string> |
   return 'has' in valueFlags ? valueFlags.has(flag) : valueFlags.includes(flag);
 }
 
-const NO_SHORT_FLAG: CombinedShortFlagInfo = {
+const NO_SHORT_FLAG: CombinedShortFlagInfo = Object.freeze({
   shortPrefix: '',
   tailChar: '',
   takesSeparateValue: false,
   hasAttachedValue: false,
-};
+});
 const LONG_FLAG_NO_VALUE: CombinedShortFlagInfo = Object.freeze({
   shortPrefix: '',
   tailChar: '',

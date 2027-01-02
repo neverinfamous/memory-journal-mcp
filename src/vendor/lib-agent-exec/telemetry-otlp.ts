@@ -1,7 +1,7 @@
 // @ts-nocheck
 import crypto from 'node:crypto';
 import { redactTelemetryText } from './redaction.js';
-import { resolvePinnedWebhookTarget, sendPinnedWebhookRequest, validateWebhookUrl } from './webhook-client.js';
+import { resolvePinnedWebhookTargetDetailed, sendPinnedWebhookRequest, validateWebhookUrl } from './webhook-client.js';
 
 const LOOPBACK_HOSTS: ReadonlySet<string> = new Set([
   'localhost',
@@ -21,7 +21,20 @@ function hasUnsafeHeaderValueChars(val: string): boolean {
   return false;
 }
 const TRACEPARENT_RE = /^00-([0-9a-f]{32})-[0-9a-f]{16}-[0-9a-f]{2}$/i;
+const VALID_TRACE_ID_32_RE = /^[0-9a-f]{32}$/i;
+const VALID_TRACE_ID_ANY_RE = /^(?:[0-9a-f]{16}|[0-9a-f]{32})$/i;
 const ALL_ZERO_TRACE_ID_RE = /^0+$/;
+
+/**
+ * [INTENT]: Normalize and validate a trace ID (16-hex or 32-hex lowercase; strict 32-hex for OTLP ProtoJSON).
+ */
+export function normalizeTraceId(raw: string | undefined, require32Hex = false): string | undefined {
+  if (raw === undefined) return undefined;
+  const trimmed = raw.trim();
+  if (trimmed.length === 0 || ALL_ZERO_TRACE_ID_RE.test(trimmed)) return undefined;
+  const pattern = require32Hex ? VALID_TRACE_ID_32_RE : VALID_TRACE_ID_ANY_RE;
+  return pattern.test(trimmed) ? trimmed.toLowerCase() : undefined;
+}
 const MAX_OTLP_HEADERS = 16;
 const ENDPOINT_CACHE_MAX = 16;
 const endpointCache = new Map<string, { endpoint: string; isLoopback: boolean } | null>();
@@ -73,6 +86,10 @@ function warnInvalidEndpointOnce(raw: string, reason: string): void {
   console.error(`⚠️ Ignoring invalid OTLP endpoint (${reason}): ${redactTelemetryText(raw)}`);
 }
 
+function normalizeOtlpBaseUrl(href: string): string {
+  return href.replace(/\/+$/, '').replace(/\/v1\/(?:metrics|logs|traces)$/i, '');
+}
+
 /**
  * [INTENT]: Validate and normalize `OTEL_EXPORTER_OTLP_ENDPOINT` (or `AGENT_EXEC_OTLP_ENDPOINT`).
  * [INVARIANT]: Allow `http:` only for loopback/`host.docker.internal`; require `https:` otherwise, and non-loopback `https:` endpoints must also pass `validateWebhookUrl` (blocking private, metadata, and unsafe hosts); reject URL credentials.
@@ -94,12 +111,12 @@ function resolveOtlpEndpointInfo(): { endpoint: string; isLoopback: boolean } | 
       warnInvalidEndpointOnce(raw, 'credentials not allowed in URL');
     } else if (parsed.protocol === 'https:') {
       if (isLoopback || validateWebhookUrl(parsed.href) !== null) {
-        normalized = { endpoint: parsed.href.replace(/\/+$/, ''), isLoopback };
+        normalized = { endpoint: normalizeOtlpBaseUrl(parsed.href), isLoopback };
       } else {
         warnInvalidEndpointOnce(raw, 'unsafe or private OTLP host');
       }
     } else if (parsed.protocol === 'http:' && isLoopback) {
-      normalized = { endpoint: parsed.href.replace(/\/+$/, ''), isLoopback: true };
+      normalized = { endpoint: normalizeOtlpBaseUrl(parsed.href), isLoopback: true };
     } else {
       warnInvalidEndpointOnce(raw, 'http requires loopback or host.docker.internal');
     }
@@ -154,7 +171,18 @@ function buildDurationBuckets(durationMs: number): string[] {
   return counts;
 }
 
+/**
+ * [INTENT]: Normalize duration to a non-negative safe integer (prevents OTLP ProtoJSON int64 scientific notation).
+ */
+export function normalizeDurationMs(durationMs: number | undefined): number | undefined {
+  if (typeof durationMs !== 'number' || !Number.isFinite(durationMs) || durationMs < 0) return undefined;
+  if (durationMs > Number.MAX_SAFE_INTEGER) return undefined;
+  const rounded = Math.round(durationMs);
+  return Number.isSafeInteger(rounded) ? rounded : undefined;
+}
+
 function buildOtlpMetricsPayload(event: OtlpTelemetryEvent, timeNano: string): unknown {
+  const safeDurationMs = normalizeDurationMs(event.durationMs);
   const baseAttrs: OtlpKeyValue[] = [
     kvStr('repo', event.repo),
     kvStr('command', event.command),
@@ -187,10 +215,12 @@ function buildOtlpMetricsPayload(event: OtlpTelemetryEvent, timeNano: string): u
     });
   }
 
-  if (event.durationMs !== undefined) {
+  if (safeDurationMs !== undefined) {
     const durAttrs = [kvStr('status', event.status), ...baseAttrs];
+    if (event.timedOut === true) durAttrs.push(kvStr('timed_out', 'true'));
     metrics.push({
       name: 'agent_exec.command.duration_ms',
+      // [INVARIANT]: Keep unit empty so otelcol.exporter.prometheus does not append _milliseconds to duration_ms.
       unit: '',
       histogram: {
         aggregationTemporality: 1,
@@ -200,8 +230,8 @@ function buildOtlpMetricsPayload(event: OtlpTelemetryEvent, timeNano: string): u
             startTimeUnixNano: timeNano,
             timeUnixNano: timeNano,
             count: '1',
-            sum: event.durationMs,
-            bucketCounts: buildDurationBuckets(event.durationMs),
+            sum: safeDurationMs,
+            bucketCounts: buildDurationBuckets(safeDurationMs),
             explicitBounds: [...DURATION_BOUNDS_MS],
           },
         ],
@@ -228,11 +258,17 @@ function buildOtlpLogsPayload(event: OtlpTelemetryEvent, timeNano: string): unkn
     kvStr('target', event.target),
     kvStr('agent_exec_status', event.status),
   ];
-  if (event.exitCode !== null) attrs.push({ key: 'exit_code', value: { intValue: String(event.exitCode) } });
-  if (event.durationMs !== undefined) attrs.push({ key: 'duration_ms', value: { intValue: String(event.durationMs) } });
+  const safeDurationMs = normalizeDurationMs(event.durationMs);
+  if (event.exitCode !== null && Number.isSafeInteger(event.exitCode)) {
+    attrs.push({ key: 'exit_code', value: { intValue: String(event.exitCode) } });
+  }
+  if (safeDurationMs !== undefined) {
+    attrs.push({ key: 'duration_ms', value: { intValue: String(safeDurationMs) } });
+  }
   if (event.healingType !== undefined) attrs.push(kvStr('healing_type', event.healingType));
   if (event.timedOut === true) attrs.push({ key: 'timed_out', value: { boolValue: true } });
 
+  const validTraceId = normalizeTraceId(event.traceId, true);
   const isError = event.status === 'error';
   return {
     resourceLogs: [
@@ -251,9 +287,7 @@ function buildOtlpLogsPayload(event: OtlpTelemetryEvent, timeNano: string): unkn
                 severityText: isError ? 'ERROR' : 'INFO',
                 body: { stringValue: redactTelemetryText(event.message) },
                 attributes: attrs,
-                ...(event.traceId !== undefined && event.traceId.length > 0 && !ALL_ZERO_TRACE_ID_RE.test(event.traceId)
-                  ? { traceId: event.traceId }
-                  : {}),
+                ...(validTraceId !== undefined ? { traceId: validTraceId } : {}),
               },
             ],
           },
@@ -263,20 +297,54 @@ function buildOtlpLogsPayload(event: OtlpTelemetryEvent, timeNano: string): unkn
   };
 }
 
+export interface OtlpTransportOverrides {
+  resolvePinnedTarget?: typeof resolvePinnedWebhookTargetDetailed;
+  sendPinnedRequest?: typeof sendPinnedWebhookRequest;
+}
+
+/**
+ * [INTENT]: Structurally detect timeout/abort rejections across realms (e.g. `DOMException`).
+ */
+export function isTimeoutReason(reason: unknown): boolean {
+  if (typeof reason !== 'object' || reason === null || !('name' in reason)) return false;
+  return reason.name === 'TimeoutError' || reason.name === 'AbortError';
+}
+
 /**
  * [INTENT]: Dispatch OTLP/JSON metrics and logs to configured collector endpoint with bounded timeout and redacted errors.
  */
-export async function sendOtlpTelemetry(event: OtlpTelemetryEvent, timeoutMs: number): Promise<void> {
+export async function sendOtlpTelemetry(
+  event: OtlpTelemetryEvent,
+  timeoutMs: number,
+  transport?: OtlpTransportOverrides,
+): Promise<void> {
   const info = resolveOtlpEndpointInfo();
   if (info === null) return;
+  const clampedTimeoutMs = Math.min(Math.max(Number.isFinite(timeoutMs) && timeoutMs > 0 ? Math.round(timeoutMs) : 1500, 100), 5000);
   const { endpoint, isLoopback } = info;
   const timeNano = (BigInt(Date.now()) * 1_000_000n).toString();
   const customHeaders = parseOtlpHeaders(process.env['OTEL_EXPORTER_OTLP_HEADERS']);
   const headers: Record<string, string> = { ...customHeaders, 'Content-Type': 'application/json' };
+  const debugTelemetry = process.env['AGENT_EXEC_TELEMETRY_DEBUG'] === '1';
+  const resolvePinnedTarget = transport?.resolvePinnedTarget ?? resolvePinnedWebhookTargetDetailed;
+  const sendPinnedRequest = transport?.sendPinnedRequest ?? sendPinnedWebhookRequest;
   const dnsStartMs = Date.now();
-  // [BOUNDARY]: Non-loopback OTLP endpoints use DNS-pinned transport to prevent DNS-rebinding SSRF and deduct DNS lookup latency from timeoutMs (100ms floor).
-  const pinnedBase = isLoopback ? null : await resolvePinnedWebhookTarget(endpoint, timeoutMs);
-  const remainingTimeoutMs = Math.max(100, timeoutMs - (Date.now() - dnsStartMs));
+  // [BOUNDARY]: Non-loopback OTLP endpoints use DNS-pinned transport to prevent DNS-rebinding SSRF and deduct DNS lookup latency from clampedTimeoutMs (100-5000ms clamp, 1500ms default, 100ms post-DNS floor).
+  const resolvedTarget = isLoopback ? null : await resolvePinnedTarget(endpoint, clampedTimeoutMs);
+  if (!isLoopback && resolvedTarget?.target === null) {
+    if (resolvedTarget.reason === 'dns_timeout') {
+      if (event.status === 'success' && !debugTelemetry) return;
+      console.error(`⚠️ OTLP telemetry warning: ${redactTelemetryText('OTLP DNS lookup timed out')}`);
+      return;
+    }
+    const reasonMsg = resolvedTarget.reason === 'dns_error'
+      ? 'OTLP DNS lookup failed'
+      : 'OTLP target rejected by SSRF guard';
+    console.error(`⚠️ OTLP telemetry warning: ${redactTelemetryText(reasonMsg)}`);
+    return;
+  }
+  const pinnedBase = resolvedTarget?.target ?? null;
+  const remainingTimeoutMs = Math.max(100, clampedTimeoutMs - (Date.now() - dnsStartMs));
 
   const postOtlp = async (suffix: string, bodyObj: unknown): Promise<void> => {
     const targetUrl = `${endpoint}${suffix}`;
@@ -287,7 +355,7 @@ export async function sendOtlpTelemetry(event: OtlpTelemetryEvent, timeoutMs: nu
         headers,
         body: serialized,
         redirect: 'error',
-        signal: AbortSignal.timeout(timeoutMs),
+        signal: AbortSignal.timeout(clampedTimeoutMs),
       });
       await res.body?.cancel().then(() => undefined, () => undefined);
       if (!res.ok) throw new Error(`OTLP HTTP ${String(res.status)}`);
@@ -296,7 +364,7 @@ export async function sendOtlpTelemetry(event: OtlpTelemetryEvent, timeoutMs: nu
     if (pinnedBase === null) throw new Error('OTLP target rejected by SSRF guard');
     const url = new URL(targetUrl);
     const pinnedTarget = { ...pinnedBase, url };
-    const res = await sendPinnedWebhookRequest(pinnedTarget, {
+    const res = await sendPinnedRequest(pinnedTarget, {
       method: 'POST',
       headers,
       body: serialized,
@@ -310,8 +378,10 @@ export async function sendOtlpTelemetry(event: OtlpTelemetryEvent, timeoutMs: nu
     postOtlp('/v1/logs', buildOtlpLogsPayload(event, timeNano)),
   ])) {
     if (r.status === 'rejected') {
+      const isTimeout = isTimeoutReason(r.reason);
+      if (event.status === 'success' && !debugTelemetry && isTimeout) continue;
       const msg = r.reason instanceof Error ? r.reason.message : String(r.reason);
-      console.error(`⚠️ OTLP telemetry warning: ${redactTelemetryText(msg)}`);
+      console.error(`⚠️ OTLP telemetry warning: ${redactTelemetryText(msg).replace(/[\r\n]+/g, ' ')}`);
     }
   }
 }

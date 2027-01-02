@@ -42,7 +42,7 @@ function resolveContextToken(match: string, pathStr: string | undefined, integra
     if (!escapeForRawJson) return serialized;
     return inQuotes ? formatJsonStringFragment(serialized, true) : serialized;
   }
-  return typeof current === 'string' ? formatJsonStringFragment(current, escapeForRawJson) : scalarToString(current);
+  return typeof current === 'string' ? formatJsonStringFragment(current, escapeForRawJson) : scalarToString(current, escapeForRawJson && !inQuotes ? 'null' : '');
 }
 
 function resolveVarPlaceholder(key: string, vars: Record<string, unknown>, escapeForRawJson: boolean, inQuotes: boolean): string | null {
@@ -58,7 +58,7 @@ function resolveVarPlaceholder(key: string, vars: Record<string, unknown>, escap
     const data = safeGet(vars['envData'], 'data');
     if (data === undefined) return 'null';
     const serialized = JSON.stringify(data);
-    if (!escapeForRawJson) return serialized;
+    if (!escapeForRawJson) return typeof data === 'string' ? data : serialized;
     return inQuotes ? formatJsonStringFragment(typeof data === 'string' ? data : serialized, true) : serialized;
   }
   if (key === 'envelope.status') {
@@ -117,7 +117,7 @@ function replaceAllPlaceholdersSinglePass(
 }
 
 function chargeJsonEscapedLength(budget: RenderBudget, str: string): void {
-  let len = 2; // quotes
+  let len = 2;
   for (let i = 0; i < str.length; i++) {
     const code = str.charCodeAt(i);
     if (code === 0x22 || code === 0x5c || code === 0x08 || code === 0x0c || code === 0x0a || code === 0x0d || code === 0x09) {
@@ -254,9 +254,8 @@ const MAX_TEMPLATE_AST_CACHE = 32;
 const templateAstCache = new Map<string, unknown>();
 
 function getParsedTemplateAst(templateStr: string): unknown {
-  if (templateAstCache.has(templateStr)) {
-    return templateAstCache.get(templateStr);
-  }
+  const cached = templateAstCache.get(templateStr);
+  if (cached !== undefined) return cached;
   let parsed: unknown = TEMPLATE_AST_FALLBACK;
   if (!hasUnquotedPlaceholderOrNonJson(templateStr)) {
     try {
@@ -265,7 +264,10 @@ function getParsedTemplateAst(templateStr: string): unknown {
       parsed = TEMPLATE_AST_FALLBACK;
     }
   }
-  if (templateAstCache.size >= MAX_TEMPLATE_AST_CACHE) templateAstCache.clear();
+  if (templateAstCache.size >= MAX_TEMPLATE_AST_CACHE) {
+    const oldestKey = templateAstCache.keys().next().value;
+    if (oldestKey !== undefined) templateAstCache.delete(oldestKey);
+  }
   templateAstCache.set(templateStr, parsed);
   return parsed;
 }

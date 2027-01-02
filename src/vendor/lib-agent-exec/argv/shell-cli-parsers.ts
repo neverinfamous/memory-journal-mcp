@@ -1,10 +1,10 @@
 // @ts-nocheck
 /**
- * [INTENT]: Linear O(N) CLI option parsers for POSIX shells (`bash`/`sh`/`zsh`/`ash`/`dash`)
- * and PowerShell (`pwsh`/`powershell`).
+ * [INTENT]: Linear O(N) CLI option parsers for POSIX shells (`bash`/`sh`/`zsh`/`ash`/`dash`),
+ * PowerShell (`pwsh`/`powershell`), and JS/Python short inline flags (`classifyJsInlineShortFlag`/`classifyShortInlineFlag`).
  */
 import { parseShortOptionCluster } from './argv-scanner.js';
-import { charSetFrom, isPwshCommandFlag, isPwshEncodedCommandFlag, isPwshFileFlag, isPwshValueFlag, normalizePwshFlagToken } from './tool-specs.js';
+import { PWSH_VERSION_VALUE_RE, charSetFrom, isPwshCommandFlag, isPwshEncodedCommandFlag, isPwshFileFlag, isPwshValueFlag, normalizePwshFlagToken } from './tool-specs.js';
 
 export interface PosixShellParseInfo {
   readonly sawInteractive: boolean;
@@ -24,7 +24,7 @@ export interface PwshShellParseInfo {
 }
 
 const POSIX_OPT_ALPHA_RE = /^[-+][a-zA-Z]+$/;
-const PWSH_VER_NUM_RE = /^\d+(?:\.\d+)*$/;
+const PWSH_VER_NUM_RE = PWSH_VERSION_VALUE_RE;
 const PWSH_BOOL_FLAGS: ReadonlySet<string> = new Set([
   '-nologo', '-nol', '-noprofile', '-nop', '-noninteractive', '-noni', '-mta', '-sta', '-login', '-l',
 ]);
@@ -57,12 +57,9 @@ function buildPosixResult(state: PosixScanState, inlineBody: string | undefined,
   };
 }
 
-function stepPosixShortOption(a: string, i: number, args: readonly string[], state: PosixScanState): { done?: PosixShellParseInfo; advance: number } {
+function stepPosixShortOption(a: string, _i: number, _args: readonly string[], state: PosixScanState): { advance: number } {
   const shortBody = a.slice(1);
   const isDash = a.charCodeAt(0) === 45;
-  if (isDash && state.sawInlineC && shortBody.includes('c')) {
-    return { done: buildPosixResult(state, a, args.slice(i + 1)), advance: 0 };
-  }
   if (isDash && shortBody.includes('i')) state.sawInteractive = true;
   if (isDash && shortBody.includes('s')) state.sawStdinFlag = true;
   if (isDash && shortBody.includes('c')) state.sawInlineC = true;
@@ -80,8 +77,12 @@ export function parsePosixShellInvocation(args: readonly string[]): PosixShellPa
   for (let i = 0; i < args.length; i++) {
     const a = args[i];
     if (a === undefined) continue;
-    if (a === '--') {
+    if (a === '--' || a === '-') {
       return buildPosixResult(state, state.sawInlineC ? args[i + 1] : undefined, state.sawInlineC ? args.slice(i + 2) : []);
+    }
+    const ch0 = a.charCodeAt(0);
+    if (ch0 !== 45 && ch0 !== 43) {
+      return buildPosixResult(state, state.sawInlineC ? a : undefined, state.sawInlineC ? args.slice(i + 1) : []);
     }
     const low = a.toLowerCase();
     if (low === '-command') {
@@ -89,19 +90,17 @@ export function parsePosixShellInvocation(args: readonly string[]): PosixShellPa
     }
     if (low === '--interactive') { state.sawInteractive = true; continue; }
     if (low === '--command') {
-      if (state.sawInlineC) return buildPosixResult(state, a, args.slice(i + 1));
       state.sawInlineC = true;
       continue;
     }
     if (low.startsWith('--command=')) {
-      const body = state.sawInlineC ? a : a.slice('--command='.length);
-      return buildPosixResult({ ...state, sawInlineC: true }, body, args.slice(i + 1));
+      if (state.sawInlineC) continue;
+      return buildPosixResult({ ...state, sawInlineC: true }, a.slice('--command='.length), args.slice(i + 1));
     }
     if (low === '--rcfile' || low === '--init-file') { i += 1; continue; }
     if (low.startsWith('--')) continue;
     if (POSIX_OPT_ALPHA_RE.test(a)) {
       const step = stepPosixShortOption(a, i, args, state);
-      if (step.done !== undefined) return step.done;
       i += step.advance;
       continue;
     }
@@ -176,9 +175,9 @@ interface PwshShellParseDetailed extends PwshShellParseInfo {
 
 /**
  * [INTENT]: Linearly classify a `pwsh` / `powershell` invocation's pre-command flags (`-NoExit`,
- * `-File`, `-Command`/`-EncodedCommand`, `-Help`/`-Version`, or implicit command positional).
+ * `-File`, `-Command`/`-EncodedCommand`, `cmd.exe`-style `/c`/`/r`, `-Help`/`-Version`, or implicit command positional).
  */
-function parsePwshShellInvocationDetailed(args: readonly string[]): PwshShellParseDetailed {
+function parsePwshShellInvocationDetailed(args: readonly string[], includeBody = true): PwshShellParseDetailed {
   let hasNoExit = false;
   let sawHelp = false;
 
@@ -191,21 +190,25 @@ function parsePwshShellInvocationDetailed(args: readonly string[]): PwshShellPar
         hasNoExit,
         kind: hasPost ? 'implicit-cmd' : (sawHelp ? 'help-or-version' : 'bare'),
         hasInlineOperand: hasPost,
-        inlineBody: hasPost ? args.slice(i + 1).join(' ') : undefined,
+        inlineBody: hasPost && includeBody ? args.slice(i + 1).join(' ') : undefined,
         inlineStartIdx: hasPost ? i + 1 : -1,
       };
+    }
+    const ch0 = raw.charCodeAt(0);
+    if (ch0 !== 45 && ch0 !== 47) {
+      return { hasNoExit, kind: 'implicit-cmd', hasInlineOperand: true, inlineBody: includeBody ? args.slice(i).join(' ') : undefined, inlineStartIdx: i };
     }
     const low = raw.toLowerCase();
     if (low === '/c' || low === '/r' || low.startsWith('/c:') || low.startsWith('/r:') || low.startsWith('/c=') || low.startsWith('/r=')) {
       const attached = raw.length > 3 ? raw.slice(3) : undefined;
       const hasAttached = attached !== undefined && attached.length > 0;
-      const tail = hasAttached ? [attached, ...args.slice(i + 1)] : args.slice(i + 1);
       const hasOp = hasAttached || i + 1 < args.length;
+      const body = !includeBody ? '' : (hasAttached ? [attached, ...args.slice(i + 1)] : args.slice(i + 1)).join(' ');
       return {
         hasNoExit,
         kind: 'inline-cmd',
         hasInlineOperand: hasOp,
-        inlineBody: tail.join(' '),
+        inlineBody: includeBody ? body : undefined,
         inlineStartIdx: hasAttached ? i : (i + 1 < args.length ? i + 1 : -1),
       };
     }
@@ -230,12 +233,12 @@ function parsePwshShellInvocationDetailed(args: readonly string[]): PwshShellPar
     }
     if (isPwshCommandFlag(head)) {
       const hasColon = colonVal !== undefined && colonVal.length > 0;
-      const parts = hasColon ? [colonVal, ...args.slice(i + 1)] : args.slice(i + 1);
+      const body = !includeBody ? '' : (hasColon ? [colonVal, ...args.slice(i + 1)] : args.slice(i + 1)).join(' ');
       return {
         hasNoExit,
         kind: 'inline-cmd',
         hasInlineOperand: hasColon || i + 1 < args.length,
-        inlineBody: parts.join(' '),
+        inlineBody: includeBody ? body : undefined,
         inlineStartIdx: hasColon ? i : (i + 1 < args.length ? i + 1 : -1),
       };
     }
@@ -245,12 +248,9 @@ function parsePwshShellInvocationDetailed(args: readonly string[]): PwshShellPar
       else if (head !== '-v' || i === args.length - 1) sawHelp = true;
       continue;
     }
-    if (isPwshValueFlag(head)) {
-      if (colonVal === undefined) i += 1;
-      continue;
-    }
     if (isKnownPwshBoolPrefix(head)) continue;
-    return { hasNoExit, kind: 'implicit-cmd', hasInlineOperand: true, inlineBody: args.slice(i).join(' '), inlineStartIdx: i };
+    if (isPwshValueFlag(head)) { if (colonVal === undefined) i += 1; continue; }
+    return { hasNoExit, kind: 'implicit-cmd', hasInlineOperand: true, inlineBody: includeBody ? args.slice(i).join(' ') : undefined, inlineStartIdx: i };
   }
 
   return { hasNoExit, kind: sawHelp ? 'help-or-version' : 'bare', hasInlineOperand: false, inlineBody: undefined, inlineStartIdx: -1 };
@@ -262,9 +262,10 @@ export function parsePwshShellInvocation(args: readonly string[]): PwshShellPars
   return { hasNoExit, kind, hasInlineOperand, inlineBody };
 }
 
-/** [INTENT]: Return arg index where inline `-Command` PowerShell script begins, or `-1`. */
+// [INTENT]: Return arg index where inline `-Command` PowerShell script begins, or `-1`.
+// Matches `-Command` and `cmd.exe`-style `/c`/`/r` operands; returns `-1` for `-EncodedCommand`.
 export function findPwshInlineScriptStartIndexFromArgs(args: readonly string[]): number {
-  const parsed = parsePwshShellInvocationDetailed(args);
+  const parsed = parsePwshShellInvocationDetailed(args, false);
   return parsed.kind === 'inline-cmd' ? parsed.inlineStartIdx : -1;
 }
 
@@ -279,7 +280,7 @@ export function findPosixShellCAndBody(args: readonly string[], allowRedirs = fa
   for (let i = 0; i < args.length; i++) {
     const a = args[i];
     if (a === undefined) continue;
-    if (a === '--') {
+    if (a === '--' || a === '-') {
       return flagIdx !== -1
         ? { flagIdx, bodyIdx: i + 1 < args.length ? i + 1 : -1 }
         : { flagIdx: -1, bodyIdx: -1 };
@@ -288,17 +289,16 @@ export function findPosixShellCAndBody(args: readonly string[], allowRedirs = fa
       i++;
       continue;
     }
+    if (a.toLowerCase() === '-command') {
+      return { flagIdx: -1, bodyIdx: -1 };
+    }
     if (!a.startsWith('--') && INLINE_POSIX_O_CLUSTER_RE.test(a)) {
       if (flagIdx === -1 && a.startsWith('-') && a.slice(1).includes('c')) flagIdx = i;
-      i++;
+      i += countPosixOptionConsumers(a.slice(1));
       continue;
     }
     if (a.startsWith('--command=') && flagIdx === -1) {
-      if (a.length > '--command='.length) {
-        return { flagIdx: i, bodyIdx: -1, attachedBody: a.slice('--command='.length) };
-      }
-      flagIdx = i;
-      continue;
+      return { flagIdx: i, bodyIdx: -1, attachedBody: a.slice('--command='.length) };
     }
     if (a === '-c' || a === '--command' || (INLINE_SHORT_FLAG_ALPHA_RE.test(a) && a.includes('c'))) {
       if (flagIdx === -1) flagIdx = i;
@@ -308,7 +308,7 @@ export function findPosixShellCAndBody(args: readonly string[], allowRedirs = fa
       if (POSIX_REDIR_BARE_RE.test(a)) { i++; continue; }
       if (POSIX_REDIR_TARGETED_RE.test(a)) continue;
     }
-    if (a.startsWith('-') || a.startsWith('+')) continue;
+    if (a.startsWith('--') || POSIX_OPT_ALPHA_RE.test(a)) continue;
     return flagIdx !== -1 ? { flagIdx, bodyIdx: i } : { flagIdx: -1, bodyIdx: -1 };
   }
   return { flagIdx, bodyIdx: -1 };

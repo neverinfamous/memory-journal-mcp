@@ -1,10 +1,12 @@
 // @ts-nocheck
+// [INTENT]: Builds null-prototype env maps for child execution.
+// [BOUNDARY]: Enforces immutable overrides, blocked payload keys, and NODE_OPTIONS sanitization.
 import path from 'node:path';
 import { hasUnsafeWin32PathSyntax } from './path-safety.js';
 import { RESOLVER_IMPORT_FLAG } from './resolver-flag.js';
 import type { ExecPayload } from './schema.js';
 import { recordAgentIssue, stripEdgeDoubleQuotes } from './utils.js';
-import { ANSI_RESET, ANSI_WARN } from './ansi.js';
+import { ANSI_RESET, ANSI_WARN, sanitizeBannerToken } from './ansi.js';
 
 
 export const DEFAULT_ENV_VARS: Readonly<Record<string, string>> = Object.freeze({
@@ -138,7 +140,7 @@ export const IMMUTABLE_ENV_OVERRIDES: ReadonlySet<string> = new Set([
   'PNPM_CONFIG_FOREGROUND_SCRIPTS', 'PNPM_CONFIG_SCRIPT_SHELL', 'PNPM_CONFIG_USERCONFIG', 'PNPM_CONFIG_GLOBALCONFIG',
   'PYTHONUNBUFFERED', 'FORCE_COLOR', 'TERM', 'GPG_TTY',
   'NPM_CONFIG_INTERACTIVE', 'PNPM_CONFIG_INTERACTIVE', 'PNPM_INTERACTIVE', 'DEBIAN_FRONTEND', 'TF_IN_AUTOMATION', 'NONINTERACTIVE',
-  'POETRY_INTERACTIVE', 'PIP_NO_INPUT', 'PYTHON_TEST_NO_INPUT'
+  'POETRY_INTERACTIVE', 'PIP_NO_INPUT', 'PYTHON_TEST_NO_INPUT', 'GIT_OPTIONAL_LOCKS'
 ]);
 
 export interface BuiltEnvironmentWithIndex {
@@ -148,7 +150,7 @@ export interface BuiltEnvironmentWithIndex {
 
 const BLOCKED_PAYLOAD_ENV_EXACT: ReadonlySet<string> = new Set([
   'AGENT_EXEC_WSL_UUID',
-  'PYTHONSTARTUP', 'PYTHONPATH', 'NODE_PATH', 'PERL5OPT', 'PERL5LIB', 'RUBYOPT', 'RUBYLIB',
+  'PYTHONSTARTUP', 'PYTHONPATH', 'PYTHONHOME', 'PYTHONUSERBASE', 'NODE_PATH', 'PERL5OPT', 'PERL5LIB', 'RUBYOPT', 'RUBYLIB',
   'JAVA_TOOL_OPTIONS', '_JAVA_OPTIONS', 'JDK_JAVA_OPTIONS',
   'BUN_OPTIONS', 'BUN_INSTALL', 'BASH_ENV', 'ENV', 'SHELL', 'COMSPEC', 'ZDOTDIR', 'PSMODULEPATH',
   'OPENSSL_CONF', 'OPENSSL_ENGINES',
@@ -173,8 +175,13 @@ const UNSAFE_NODE_OPTION_EXACT: ReadonlySet<string> = new Set([
   '--test-global-setup', '--test-reporter', '--test-reporter-destination', '--test-rerun-failures',
   '--icu-data-dir', '--no-permission',
   '--experimental-bench', '--bench-reporter', '--bench-reporter-destination',
-  '--diagnostic-dir', '--cpu-prof-dir', '--cpu-prof-name', '--heap-prof-dir', '--heap-prof-name',
-  '--report-dir', '--report-directory', '--report-filename', '--trace-event-file-pattern',
+  '--diagnostic-dir', '--cpu-prof', '--cpu-prof-dir', '--cpu-prof-name', '--heap-prof', '--heap-prof-dir', '--heap-prof-name',
+  '--heapsnapshot-near-heap-limit', '--heapsnapshot-signal',
+  '--report-on-fatalerror', '--report-uncaught-exception', '--report-on-signal',
+  '--report-dir', '--report-directory', '--report-filename', '--trace-events-enabled', '--trace-event-file-pattern',
+  '--perf-basic-prof', '--perf-prof', '--global-search-paths', '-c', '--conditions',
+  '--insecure-http-parser', '--tls-min-v1.0', '--tls-min-v1.1', '--tls-cipher-list', '--openssl-legacy-provider',
+  '--use-env-proxy', '--entry-url',
   '--watch', '--watch-path', '--watch-preserve-output', '--watch-kill-signal',
   '--inspect', '--inspect-brk', '--inspect-wait', '--inspect-port', '--debug-port',
 ]);
@@ -260,6 +267,7 @@ export function hasUnsafeNodeOptions(val: string, allowedExactToken?: string): b
     if (allowedExactToken !== undefined && tok === allowedExactToken) continue;
     if (isUnsafeNodeOptionToken(tok)) return true;
   }
+  // [INVARIANT]: Raw-whitespace scan guards against quote/backslash split divergence when child runtimes re-parse NODE_OPTIONS.
   if (!val.includes('"') && !val.includes('\\')) return false;
   const rawWhitespaceTokens = val.trim().split(/\s+/);
   for (const rawTok of rawWhitespaceTokens) {
@@ -284,7 +292,7 @@ function applyPayloadEnvOverrides(
     if (IMMUTABLE_ENV_OVERRIDES.has(upper) || isBlockedPayloadEnvKey(upper)) {
       const label = IMMUTABLE_ENV_OVERRIDES.has(upper) ? 'immutable to prevent hanging' : 'protected';
       recordAgentIssue('IMMUTABLE_ENV_OVERRIDE', `Agent attempted to override ${label} env var: ${key}`, { envVar: key });
-      console.error(`\n${ANSI_WARN}   💡 AGENT HINT: The environment variable '${key}' is ${label} and cannot be overridden.${ANSI_RESET}`);
+      console.error(`\n${ANSI_WARN}   💡 AGENT HINT: The environment variable '${sanitizeBannerToken(key)}' is ${label} and cannot be overridden.${ANSI_RESET}`);
       continue;
     }
 
@@ -302,7 +310,8 @@ function applyPayloadEnvOverrides(
       console.error(`\n${ANSI_WARN}   💡 AGENT HINT: Unsafe NODE_OPTIONS loader flags (--require/-r/--import/--loader/-e/-p) cannot be set via payload.env.${ANSI_RESET}`);
       continue;
     }
-    if (isNodeOpts && env[actualKey] && valStr) {
+    if (isNodeOpts && env[actualKey]) {
+      if (valStr.trim().length === 0) continue;
       setEnv(actualKey, `${env[actualKey]} ${valStr}`, upper);
     } else if (isPath) {
       const sanitizedPath = isWin
@@ -384,7 +393,9 @@ export function mergeFinalEnvironment(
     if (payloadEnv !== undefined) {
       for (const k in payloadEnv) {
         if (!Object.hasOwn(payloadEnv, k)) continue;
-        if (payloadEnv[k] !== undefined) keys.add(isWin ? k.toUpperCase() : k);
+        if (payloadEnv[k] !== undefined && !isBlockedPayloadEnvKey(k.toUpperCase())) {
+          keys.add(isWin ? k.toUpperCase() : k);
+        }
       }
     }
     explicitKeys = keys;
@@ -417,8 +428,9 @@ export function mergeFinalEnvironment(
       }
     }
     if (upper === 'NODE_OPTIONS') {
+      if (v.trim().length === 0) continue;
       const existing = finalEnv[targetKey];
-      if (typeof existing === 'string' && existing.trim().length > 0 && v.trim().length > 0) {
+      if (typeof existing === 'string' && existing.trim().length > 0) {
         finalEnv[targetKey] = mergeNodeOptions(existing, v);
         continue;
       }

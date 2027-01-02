@@ -92,8 +92,9 @@ function normalizeModuleInput(rawPath: string): { normalizedInput: string; force
   if (FILE_MNT_URL_RE.test(trimmed)) {
     const rawPosix = trimmed.slice('file://'.length);
     try {
-      return { normalizedInput: decodeURIComponent(rawPosix), forcedWsl: true };
+      return { normalizedInput: decodeURIComponent(new URL(trimmed).pathname), forcedWsl: true };
     } catch {
+      // Malformed percent-encoding or URL syntax falls back to raw POSIX slice.
       return { normalizedInput: rawPosix, forcedWsl: true };
     }
   }
@@ -101,6 +102,7 @@ function normalizeModuleInput(rawPath: string): { normalizedInput: string; force
     try {
       return { normalizedInput: fileURLToPath(trimmed), forcedWsl: false };
     } catch {
+      // Malformed file:// URL falls back to raw path input.
       return { normalizedInput: rawPath, forcedWsl: false };
     }
   }

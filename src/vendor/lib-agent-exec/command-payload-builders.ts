@@ -1,13 +1,11 @@
 // @ts-nocheck
+// [INTENT]: Rejects unsafe Win32 POSIX pipes and builds script/eval payloads (including temp script lifecycle cleanup).
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
+import { normalizeToolBasename } from './argv/tool-specs.js';
 import {
-  applyTemplateOverride,
-  convertToWindowsPath,
-  convertToWslPath,
-  isCmd,
-  isPwsh,
+  applyTemplateOverride, convertToWindowsPath, isCmd, isPwsh, resolveWindowsCommand,
 } from './command-utils.js';
 import {
   hasTopLevelReturn,
@@ -21,10 +19,10 @@ import {
 } from './inline-script-healer.js';
 import { healEvalCodePathHallucinations } from './path-eval-healer.js';
 import { ensureSafeTempDir, getScopedTempDirPath, hasUnsafeWin32PathSyntax } from './path-safety.js';
-import { buildNonCodeSpans, findSpanContaining, isIndexInSpans, replaceOutsideQuotes } from './quote-spans.js';
 import type { ExecPayload } from './schema.js';
 import { resolveAgentScriptFallback } from './utils.js';
 import { ANSI_RESET, ANSI_WARN, sanitizeBannerToken } from './ansi.js';
+import { rewriteWslEvalPathsAndComments } from './wsl-eval-rewriter.js';
 
 const PIPE_EXEMPT_TOOLS = new Set([
   'rg', 'rg.exe', 'grep', 'grep.exe', 'egrep', 'egrep.exe', 'fgrep', 'fgrep.exe',
@@ -38,6 +36,7 @@ const PIPE_DATA_PREV_FLAGS = new Set([
 
 const PIPE_OPERATOR_ARGS: ReadonlySet<string> = new Set(['&&', '||', '|', '>']);
 
+// [BOUNDARY]: Blocks unquoted POSIX pipe/chain args on Win32 non-WSL2 `shell: false` invocations (exempting `cmd`, `PIPE_EXEMPT_TOOLS`, `PIPE_DATA_PREV_FLAGS`, and authorized bypasses) and exits via `exitWithError`/`onSilentExit`/`process.exit(1)`.
 export function rejectUnsafePosixPipes(payload: ExecPayload, isJson: boolean, exitWithError: (message: string) => never, precomputedCmdBase?: string, onSilentExit?: () => never): void {
   const bypassAllowed = payload.bypassInterceptors === true && process.env['AGENT_EXEC_ALLOW_BYPASS'] === '1';
   if (process.platform !== 'win32' || payload.target === 'wsl2' || bypassAllowed) return;
@@ -95,6 +94,7 @@ export function untrackTempPayloadScript(filePath: string): void {
   tempPayloadScripts.delete(filePath);
 }
 
+// [SIDE-EFFECT]: Registers a one-time `process.once('exit')` handler to unlink tracked temp payload scripts.
 function trackTempPayloadScript(filePath: string): void {
   tempPayloadScripts.add(filePath);
   if (tempCleanupRegistered) return;
@@ -106,7 +106,7 @@ function trackTempPayloadScript(filePath: string): void {
       } catch (err: unknown) {
         const code = err !== null && typeof err === 'object' && 'code' in err ? err.code : undefined;
         if (code !== 'ENOENT') {
-          console.error(`⚠️ Temp payload script cleanup error (${p}): ${err instanceof Error ? err.message : String(err)}`);
+          console.error(`⚠️ Temp payload script cleanup error (${sanitizeBannerToken(p)}): ${sanitizeBannerToken(err instanceof Error ? err.message : String(err))}`);
         }
       }
     }
@@ -157,6 +157,27 @@ const WSL_SHELL_ALIAS_SET = new Set(['pwsh', 'powershell', 'cmd']);
 const WIN_JS_TS_INTERPRETERS = new Set(['node', 'nodejs', 'js', 'javascript', 'tsx', 'ts-node']);
 const CWD_MOD_RUNTIMES_SET: ReadonlySet<string> = new Set(['node', 'bun', 'tsx', 'ts-node']);
 const WSL_POSIX_SHELL_SET: ReadonlySet<string> = new Set(['bash', 'sh', 'zsh']);
+const WSL_BASH_LAUNCHER_RE = /[\\/](?:system32|sysnative|windowsapps)[\\/]bash\.exe$/i;
+
+function resolveScriptCwd(
+  trimmedCwd: string | undefined,
+  cwd: string,
+  isPosixInternalCwd: boolean,
+  exitWithError: (message: string) => never,
+): string {
+  if (isPosixInternalCwd || trimmedCwd === undefined || trimmedCwd.length === 0) return cwd;
+  if (hasUnsafeWin32PathSyntax(trimmedCwd)) {
+    exitWithError(`Invalid cwd '${trimmedCwd}': must not use UNC/device prefixes, alternate data streams, or reserved DOS device names.`);
+  }
+  const rawScriptCwd = process.platform === 'win32' && /^\/mnt\/[a-zA-Z](?:\/|$)/i.test(trimmedCwd)
+    ? convertToWindowsPath(trimmedCwd)
+    : trimmedCwd;
+  const candidateScriptCwd = path.resolve(cwd, rawScriptCwd);
+  if (hasUnsafeWin32PathSyntax(candidateScriptCwd)) {
+    exitWithError(`Invalid cwd '${candidateScriptCwd}': must not use UNC/device prefixes, alternate data streams, or reserved DOS device names.`);
+  }
+  return candidateScriptCwd;
+}
 
 export function buildScriptPayload(
   p: Extract<ExecPayload, { type: 'script' }>,
@@ -167,26 +188,34 @@ export function buildScriptPayload(
   let tempScriptPath: string | null = null;
   const trimmedCwd = typeof p.cwd === 'string' ? p.cwd.trim().replace(/^['"]|['"]$/g, '').trim() : undefined;
   const isPosixInternalCwd = process.platform === 'win32' && p.target === 'wsl2' && trimmedCwd !== undefined
-    && ((trimmedCwd.startsWith('/') && !/^\/mnt\/[a-zA-Z](?:\/|$)/i.test(trimmedCwd)) || trimmedCwd.startsWith('~'));
-  const isPosixRelScript = isPosixInternalCwd && !/^[a-zA-Z]:[/\\]/.test(p.scriptPath) && !/^\/?mnt\/[a-zA-Z](?:\/|$)/i.test(p.scriptPath);
-  const isPosixInternalScript = (process.platform === 'win32' && p.target === 'wsl2'
-    && (/^\/(?!mnt\/[a-zA-Z](?:\/|$))/i.test(p.scriptPath) || p.scriptPath.startsWith('~/')))
+    && (trimmedCwd.startsWith('~') || (trimmedCwd.startsWith('/') && trimmedCwd[1] !== '/' && trimmedCwd[1] !== '\\' && !/^\/mnt\/[a-zA-Z](?:\/|$)/i.test(trimmedCwd)));
+  const trimmedScriptPath = p.scriptPath.trim();
+  const isUncScriptPath = (trimmedScriptPath[0] === '/' || trimmedScriptPath[0] === '\\') && (trimmedScriptPath[1] === '/' || trimmedScriptPath[1] === '\\');
+  const normScriptPath = path.posix.normalize(trimmedScriptPath);
+  const isPosixRelScript = isPosixInternalCwd && !isUncScriptPath && !trimmedScriptPath.startsWith('/')
+    && !/^[a-zA-Z]:[/\\]/.test(trimmedScriptPath) && !/^\/mnt\/[a-zA-Z](?:\/|$)/i.test(normScriptPath);
+  const isPosixInternalScript = (!isUncScriptPath && process.platform === 'win32' && p.target === 'wsl2'
+    && (
+      (trimmedScriptPath.startsWith('/') && !/^\/mnt\/[a-zA-Z](?:\/|$)/i.test(normScriptPath))
+      || (trimmedScriptPath.startsWith('~/') && !normScriptPath.startsWith('..') && !/(?:^|\/)mnt\/[a-zA-Z](?:\/|$)/i.test(normScriptPath))
+    ))
     || isPosixRelScript;
-  const rawScriptPath = process.platform === 'win32' && /^\/?mnt\/[a-zA-Z](?:\/|$)/i.test(p.scriptPath)
+  const rawScriptPath = process.platform === 'win32' && /^\/mnt\/[a-zA-Z](?:\/|$)/i.test(p.scriptPath)
     ? convertToWindowsPath(p.scriptPath)
     : p.scriptPath;
   if (!isPosixInternalScript && hasUnsafeWin32PathSyntax(rawScriptPath)) {
     exitWithError(`Invalid scriptPath '${p.scriptPath}': must not use UNC/device prefixes, alternate data streams, or reserved DOS device names.`);
   }
-  let scriptFile = isPosixInternalScript ? p.scriptPath : path.resolve(cwd, rawScriptPath);
+  const effectiveScriptCwd = resolveScriptCwd(trimmedCwd, cwd, isPosixInternalCwd, exitWithError);
+  let scriptFile = isPosixInternalScript ? p.scriptPath : path.resolve(effectiveScriptCwd, rawScriptPath);
   let scriptStat: fs.Stats | undefined;
   if (!isPosixInternalScript) {
     scriptStat = fs.statSync(scriptFile, { throwIfNoEntry: false });
     if (scriptStat === undefined) {
-      const fallbackScript = resolveAgentScriptFallback(rawScriptPath, cwd);
+      const fallbackScript = resolveAgentScriptFallback(rawScriptPath, effectiveScriptCwd, p.env);
       if (fallbackScript !== null) {
         const origScriptPath = p.scriptPath;
-        scriptFile = path.resolve(cwd, fallbackScript);
+        scriptFile = path.resolve(effectiveScriptCwd, fallbackScript);
         p.scriptPath = scriptFile;
         console.error(`\n${ANSI_WARN}   🛠️ AUTONOMOUS HEALING: Resolved missing '${sanitizeBannerToken(origScriptPath)}' to '${sanitizeBannerToken(fallbackScript)}'... (Frictionless Recovery)${ANSI_RESET}`);
         scriptStat = fs.statSync(scriptFile, { throwIfNoEntry: false });
@@ -199,7 +228,7 @@ export function buildScriptPayload(
 
   const rawInterp = p.interpreter?.trim();
   let localCmd = rawInterp !== undefined && rawInterp.length > 0 ? resolveInterpreterAlias(rawInterp) : inferScriptInterpreter(scriptFile);
-  let localCmdBase = path.basename(localCmd).toLowerCase().replace(/\.exe$/i, '');
+  let localCmdBase = normalizeToolBasename(localCmd);
   if (p.target === 'wsl2' && WSL_SHELL_ALIAS_SET.has(localCmdBase)) {
     localCmd = 'bash';
     localCmdBase = 'bash';
@@ -228,190 +257,6 @@ export function buildScriptPayload(
   return { cmd: localCmd, args: localArgs, tempScriptPath };
 }
 
-const HEREDOC_START_STICKY_RE = /(<<-?)\s*\\?(['"]?)([A-Za-z_][A-Za-z0-9_]*)\2/y;
-
-function scanMaskShellHeredocState(
-  line: string,
-  state: { quote: '"' | "'" | '`' | null },
-): { heredocEnd: string | null; stripTabs: boolean } {
-  let heredocEnd: string | null = null;
-  let stripTabs = false;
-  let escaped = false;
-  for (let i = 0; i < line.length; i++) {
-    const ch = line[i] ?? '';
-    if (escaped) { escaped = false; continue; }
-    if (ch === '\\' && state.quote !== "'") { escaped = true; continue; }
-    if (state.quote !== null) {
-      if (ch === state.quote) state.quote = null;
-      continue;
-    }
-    if (ch === '#' && (i === 0 || /[\s;(]/.test(line[i - 1] ?? ''))) break;
-    if (ch === '"' || ch === "'" || ch === '`') { state.quote = ch; continue; }
-    if (ch === '<' && line[i - 1] !== '<' && line[i + 1] === '<' && line[i + 2] !== '<') {
-      HEREDOC_START_STICKY_RE.lastIndex = i;
-      const m = HEREDOC_START_STICKY_RE.exec(line);
-      if (m?.[3] !== undefined) {
-        stripTabs = m[1] === '<<-';
-        heredocEnd = m[3];
-      }
-    }
-  }
-  return { heredocEnd, stripTabs };
-}
-
-function maskShHeredocBodies(lines: readonly string[]): string {
-  const masked: string[] = [];
-  let activeHeredocEnd: string | null = null;
-  let activeStripTabs = false;
-  const quoteState: { quote: '"' | "'" | '`' | null } = { quote: null };
-  for (const line of lines) {
-    if (activeHeredocEnd !== null) {
-      masked.push(' '.repeat(line.length));
-      const normalizedLine = activeStripTabs ? line.replace(/^\t+/, '') : line;
-      if (normalizedLine === activeHeredocEnd) {
-        activeHeredocEnd = null;
-        activeStripTabs = false;
-      }
-      continue;
-    }
-    if (quoteState.quote === null && /^\s*\/\//.test(line)) {
-      masked.push(' '.repeat(line.length));
-      continue;
-    }
-    masked.push(line);
-    const detected = scanMaskShellHeredocState(line, quoteState);
-    if (detected.heredocEnd !== null) {
-      activeHeredocEnd = detected.heredocEnd;
-      activeStripTabs = detected.stripTabs;
-    }
-  }
-  return masked.join('\n');
-}
-
-const SLASH_COMMENT_LINE_RE = /^(\s*)\/\/(.*)$/;
-const HEREDOC_HEADER_GLOBAL_RE = /(<<-?)\s*\\?(['"]?)([A-Za-z_][A-Za-z0-9_]*)\2/g;
-const WSL_WIN_BACKSLASH_PATH_RE = /\b([a-zA-Z]):\\[^\s"'`;&|)]*/g;
-const WSL_WIN_FORWARD_PATH_RE = /(?<![${a-zA-Z0-9_:])\b([a-zA-Z]):\/+[^\s"'`;&|)]*/g;
-const WSL_REL_BACKSLASH_RE = /(^|[\s"'`=])(?:\.{1,2}|[a-zA-Z0-9_.-]+)\\[a-zA-Z0-9_.\-\\/]+/g;
-const ESCAPED_DOT_DASH_SEG_RE = /^[a-zA-Z0-9_-]+\\[.-][a-zA-Z0-9_.-]*$/;
-
-// [INVARIANT]: maskShHeredocBodies blanks heredoc bodies and standalone // lines before buildNonCodeSpans so quotes inside them never skew span boundaries.
-function rewriteShCommentsOutsideHeredocsAndQuotes(code: string): string {
-  if (!code.includes('//')) return code;
-  const lines = code.split('\n');
-  const spans = buildNonCodeSpans(maskShHeredocBodies(lines), {
-    includeHashComments: true,
-    includeSlashComments: false,
-    includeRegexLiterals: false,
-    allowMultilineQuotes: true,
-    noSingleQuoteEscape: true,
-    respectOpenQuoteEscapes: true,
-    ansiCSingleQuoteEscapes: true,
-  });
-  let offset = 0;
-  let activeHeredocEnd: string | null = null;
-  let activeStripTabs = false;
-  const rewrittenLines: string[] = [];
-
-  for (const line of lines) {
-    const lineStart = offset;
-    offset += line.length + 1;
-
-    if (activeHeredocEnd !== null) {
-      rewrittenLines.push(line);
-      const normalizedLine = activeStripTabs ? line.replace(/^\t+/, '') : line;
-      if (normalizedLine === activeHeredocEnd) {
-        activeHeredocEnd = null;
-        activeStripTabs = false;
-      }
-      continue;
-    }
-
-    const insideSpan = isIndexInSpans(spans, lineStart);
-    const trimmedMatch = line.match(SLASH_COMMENT_LINE_RE);
-    if (!insideSpan && trimmedMatch !== null) {
-      rewrittenLines.push(`${trimmedMatch[1]}#${trimmedMatch[2]}`);
-      continue;
-    }
-    rewrittenLines.push(line);
-
-    if (line.includes('<<')) {
-      HEREDOC_HEADER_GLOBAL_RE.lastIndex = 0;
-      for (const hm of line.matchAll(HEREDOC_HEADER_GLOBAL_RE)) {
-        const hmOffset = hm.index;
-        if (hmOffset === undefined || hm[1] === undefined || hm[3] === undefined) continue;
-        if (line[hmOffset - 1] === '<' || line[hmOffset + hm[1].length] === '<') continue;
-        if (!isIndexInSpans(spans, lineStart + hmOffset)) {
-          activeStripTabs = hm[1] === '<<-';
-          activeHeredocEnd = hm[3];
-          break;
-        }
-      }
-    }
-  }
-  return rewrittenLines.join('\n');
-}
-
-function rewriteWslEvalPathsAndComments(codeToExecute: string, ext: string, cwd: string): string {
-  let code = codeToExecute.replace(/\r\n/g, '\n');
-  const isShOrPy = ext === '.sh' || ext === '.py';
-  const spanOpts = {
-    includeHashComments: isShOrPy,
-    includeSlashComments: !isShOrPy,
-    includeRegexLiterals: ext === '.js' || ext === '.ts',
-    noSingleQuoteEscape: ext === '.sh',
-    respectOpenQuoteEscapes: ext === '.sh',
-    ansiCSingleQuoteEscapes: ext === '.sh',
-  };
-  let cachedSpans: ReturnType<typeof buildNonCodeSpans> | null = null;
-  const getSpans = (): ReturnType<typeof buildNonCodeSpans> => {
-    if (cachedSpans === null) cachedSpans = buildNonCodeSpans(code, spanOpts);
-    return cachedSpans;
-  };
-  if (code.includes(':\\')) {
-    const spans = getSpans();
-    const replaced = code.replace(WSL_WIN_BACKSLASH_PATH_RE, (m, _d: string, offset: number) => {
-      const span = findSpanContaining(spans, offset);
-      if (span !== undefined && (code[span.start] === '#' || code[span.start] === '/')) return m;
-      return convertToWslPath(m);
-    });
-    if (replaced !== code) { code = replaced; cachedSpans = null; }
-  }
-  if (code.includes(':/')) {
-    const slashSpans = getSpans();
-    const replaced = code.replace(WSL_WIN_FORWARD_PATH_RE, (m, _d: string, offset: number) => {
-      const span = findSpanContaining(slashSpans, offset);
-      if (span !== undefined && (code[span.start] === '#' || code[span.start] === '/')) return m;
-      return convertToWslPath(m);
-    });
-    if (replaced !== code) { code = replaced; cachedSpans = null; }
-  }
-  if (code.includes('\\')) {
-    let dotDashExistsCache: Map<string, boolean> | undefined;
-    code = replaceOutsideQuotes(
-      code,
-      WSL_REL_BACKSLASH_RE,
-      (m) => {
-        const core = m.replace(/^[\s"'`=]+/, '');
-        if (ESCAPED_DOT_DASH_SEG_RE.test(core)) {
-          dotDashExistsCache ??= new Map();
-          let exists = dotDashExistsCache.get(core);
-          if (exists === undefined) {
-            if (dotDashExistsCache.size >= 4096) dotDashExistsCache.clear();
-            exists = !(process.platform === 'win32' && hasUnsafeWin32PathSyntax(core)) && fs.existsSync(path.resolve(cwd, core));
-            dotDashExistsCache.set(core, exists);
-          }
-          if (!exists) return m;
-        }
-        return m.replace(/\\/g, '/');
-      },
-      spanOpts,
-      cachedSpans,
-    );
-  }
-  return ext === '.sh' ? rewriteShCommentsOutsideHeredocsAndQuotes(code) : code;
-}
-
 function prepareEvalCodeContent(
   p: Extract<ExecPayload, { type: 'eval' }>, cwd: string, effectiveInterpreter: string, ext: string, callerBypassedInterceptors: boolean, hasTopLevelReturnHint?: boolean,
 ): string {
@@ -419,7 +264,7 @@ function prepareEvalCodeContent(
     ? (p.templateOverride.includes('{{code}}') ? p.templateOverride.replace('{{code}}', () => p.code) : `${p.templateOverride}\n${p.code}`)
     : p.code;
   if (p.templateOverride) p.code = codeToExecute;
-  const skipValidFileRewrite = p.target !== 'wsl2' && WIN_JS_TS_INTERPRETERS.has(effectiveInterpreter.toLowerCase());
+  const skipValidFileRewrite = p.target !== 'wsl2' && WIN_JS_TS_INTERPRETERS.has(normalizeToolBasename(effectiveInterpreter));
   // [INVARIANT]: systemInterceptor already healed raw p.code pre-dispatch; only re-run path-hallucination healing here when templateOverride injected new code.
   if (!callerBypassedInterceptors && Boolean(p.templateOverride)) codeToExecute = healEvalCodePathHallucinations(codeToExecute, cwd, p.target, { skipValidFileRewrite, interpreter: effectiveInterpreter });
   if (ext === '.ps1') return `[Console]::OutputEncoding = [System.Text.Encoding]::UTF8;\n$OutputEncoding = [System.Text.Encoding]::UTF8;\n$ErrorActionPreference = 'Stop';\n$ProgressPreference = 'SilentlyContinue';\n$ConfirmPreference = 'None';\n${codeToExecute}`;
@@ -429,7 +274,7 @@ function prepareEvalCodeContent(
     const healedLiterals = healStrippedStringRawLiterals(healStrippedSqlTemplateLiterals(codeToExecute, deferredLogs), deferredLogs);
     const healedChanged = healedLiterals !== codeToExecute;
     if (healedChanged) { codeToExecute = healedLiterals; p.code = codeToExecute; for (const line of deferredLogs) console.error(line); }
-    if (healedChanged ? hasTopLevelReturn(codeToExecute) : (hasTopLevelReturnHint ?? hasTopLevelReturn(codeToExecute))) {
+    if (healedChanged || Boolean(p.templateOverride) ? hasTopLevelReturn(codeToExecute) : (hasTopLevelReturnHint ?? hasTopLevelReturn(codeToExecute))) {
       codeToExecute = wrapCodeInAsyncIife(codeToExecute);
       p.code = codeToExecute;
       console.error(`\n${ANSI_WARN}   💡 AGENT HINT: Code Mode style top-level 'return' detected in eval payload.\n   🛠️ AUTONOMOUS HEALING: Auto-wrapping code in async IIFE to capture returned output... (Frictionless Recovery)${ANSI_RESET}`);
@@ -474,7 +319,7 @@ export function buildEvalPayload(
     if (trimmedWinCwd.length > 0 && hasUnsafeWin32PathSyntax(trimmedWinCwd)) {
       exitWithError(`Invalid cwd '${trimmedWinCwd}': must not use UNC/device prefixes, alternate data streams, or reserved DOS device names.`);
     }
-    const rawWinCwd = process.platform === 'win32' && /^\/?mnt\/[a-zA-Z](?:\/|$)/i.test(trimmedWinCwd) ? convertToWindowsPath(trimmedWinCwd) : trimmedWinCwd;
+    const rawWinCwd = process.platform === 'win32' && /^\/mnt\/[a-zA-Z](?:\/|$)/i.test(trimmedWinCwd) ? convertToWindowsPath(trimmedWinCwd) : trimmedWinCwd;
     const candidateWinCwd = path.resolve(cwd, rawWinCwd);
     if (hasUnsafeWin32PathSyntax(candidateWinCwd)) {
       exitWithError(`Invalid cwd '${candidateWinCwd}': must not use UNC/device prefixes, alternate data streams, or reserved DOS device names.`);
@@ -488,13 +333,26 @@ export function buildEvalPayload(
   const scriptFilePath = path.join(scratchDir, `agent-eval-${crypto.randomUUID()}${ext}`);
   writeScratchEvalFile(scriptFilePath, scratchDir, prepareEvalCodeContent(p, effectiveEvalCwd, effectiveInterpreter, ext, callerBypassedInterceptors, hasTopLevelReturnHint), exitWithError);
   const localCmd = resolveInterpreterAlias(effectiveInterpreter);
-  const normalizedLocal = path.basename(localCmd).toLowerCase().replace(/\.exe$/i, '');
+  const normalizedLocal = normalizeToolBasename(localCmd);
   const runtimeKey = normalizedLocal === 'nodejs' ? 'node' : normalizedLocal;
   if (CWD_MOD_RUNTIMES_SET.has(runtimeKey)) configureCwdModuleResolution(envOverrides, effectiveEvalCwd, runtimeKey, p.target, p.env);
   const normalizedTemp = scriptFilePath.replace(/\\/g, '/');
   let localArgs: string[];
   if (isPwsh(normalizedLocal) || isCmd(normalizedLocal)) localArgs = formatScriptArgs(localCmd, scriptFilePath, p.args);
-  else if (process.platform === 'win32' && WSL_POSIX_SHELL_SET.has(normalizedLocal)) localArgs = [normalizedTemp.replace(/^([a-zA-Z]):\//, (_m, drive: string) => `${p.target === 'wsl2' ? '/mnt/' : '/'}${drive.toLowerCase()}/`), ...(p.args ?? [])];
+  else if (process.platform === 'win32' && WSL_POSIX_SHELL_SET.has(normalizedLocal)) {
+    let useMntPrefix = p.target === 'wsl2';
+    if (!useMntPrefix && normalizedLocal === 'bash') {
+      if (hasUnsafeWin32PathSyntax(localCmd)) {
+        exitWithError(`Invalid interpreter '${localCmd}': must not use UNC/device prefixes, alternate data streams, or reserved DOS device names.`);
+      }
+      try {
+        useMntPrefix = WSL_BASH_LAUNCHER_RE.test(resolveWindowsCommand(localCmd, effectiveEvalCwd, p.env));
+      } catch (err) {
+        exitWithError(`Failed to resolve bash interpreter '${localCmd}': ${err instanceof Error ? err.message : String(err)}`);
+      }
+    }
+    localArgs = [normalizedTemp.replace(/^([a-zA-Z]):\//, (_m, drive: string) => `${useMntPrefix ? '/mnt/' : '/'}${drive.toLowerCase()}/`), ...(p.args ?? [])];
+  }
   else localArgs = [normalizedTemp, ...(p.args ?? [])];
   return { cmd: localCmd, args: localArgs, tempScriptPath: scriptFilePath };
 }

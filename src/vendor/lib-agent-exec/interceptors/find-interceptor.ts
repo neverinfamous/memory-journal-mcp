@@ -1,4 +1,5 @@
 // @ts-nocheck
+import { escapeUnixArg } from '../command-utils.js';
 import {
   type ShellProgramIR,
   parseShellProgram,
@@ -7,7 +8,8 @@ import { cloudCliInterceptor } from './cloud-cli-interceptor.js';
 import { dockerInterceptor } from './docker-interceptor.js';
 import {
   FIND_EXEC_ONLY_SET,
-  FIND_NAME_FLAG_SET,
+  FIND_NEWER_XY_RE,
+  FIND_ONE_ARG_PREDICATES,
   healFindPrePrunePasses,
   injectFindDirectoryPruning,
   rewritePowerShellFindFilter,
@@ -26,7 +28,7 @@ import { runStructuralInterceptors } from './structural-interceptors.js';
 import { buildSystemCommandContext, resolveInlineCommand, SHELL_NAME_SET } from './system-command-context.js';
 import { guardShellBodySearchExecFlags, hasSplitIdentifierToken, hasSubstAbutOrLineCont } from './system-eval-aliases.js';
 import { type ExecutionContext } from './types.js';
-import { getAgentExecReadmeUrl } from './utils.js';
+import { exitBlockedInterceptor, getAgentExecReadmeUrl } from './utils.js';
 import { ANSI_RESET, ANSI_WARN, sanitizeBannerToken } from '../ansi.js';
 
 const FIND_CONTAINER_TARGET_SET: ReadonlySet<string> = new Set([
@@ -34,19 +36,19 @@ const FIND_CONTAINER_TARGET_SET: ReadonlySet<string> = new Set([
   'docker-compose', 'docker-compose.exe', 'docker-compose.bat',
   'podman', 'podman.exe', 'podman.bat',
   'podman-compose', 'podman-compose.exe', 'podman-compose.bat',
-  'kubectl', 'kubectl.exe',
+  'kubectl', 'kubectl.exe', 'kubectl.cmd', 'kubectl.bat',
 ]);
 
-function runFindTargetInterceptors(targetCtx: ExecutionContext, targetBase: string, depth: number): void {
-  runMutatingInterceptors(targetCtx, { cmd: targetBase, cmdBasename: targetCtx.cmdBasename, args: targetCtx.args });
+function runFindTargetInterceptors(targetCtx: ExecutionContext, targetBase: string, depth: number, isSynthetic = false): void {
+  runMutatingInterceptors(targetCtx, { cmd: targetBase, cmdBasename: targetCtx.cmdBasename, args: targetCtx.args }, { isSynthetic });
   cloudCliInterceptor(targetCtx);
   packageManagerInterceptor(targetCtx);
   const normSearch = normalizeSearchPackageSpec(targetBase.replace(/\.(?:exe|cmd|bat)$/i, ''));
   if (targetBase === 'git' || targetBase === 'git.exe') {
     gitInterceptor(targetCtx);
     if (targetCtx.cmdBasename.toLowerCase().replace(/\.exe$/, '') !== 'git' && targetCtx.args.some(a => /(?:^|[/\\])commit(?:-journal)?\.[cm]?[jt]s$/i.test(a))) {
-      console.error(`\n${ANSI_WARN}   💡 AGENT HINT: 'git commit' cannot be invoked through 'find -exec'. Use the designated commit.ts wrapper directly.\n   🛠️ AUTONOMOUS HEALING: Execution blocked (logged for CMS-03). Ref: [AGENT_README.md](${getAgentExecReadmeUrl()})${ANSI_RESET}`);
-      process.exit(1);
+      console.error(`\n${ANSI_WARN}   💡 AGENT HINT: 'git commit' cannot be invoked through 'find -exec'. Use the designated commit.ts wrapper directly.\n   🛠️ AUTONOMOUS HEALING: Execution blocked (logged for diagnostics). Ref: [AGENT_README.md](${getAgentExecReadmeUrl()})${ANSI_RESET}`);
+      exitBlockedInterceptor(1);
     }
   } else if (normSearch === 'rg' || normSearch === 'ripgrep') {
     handleRipgrepInterception(targetCtx, false);
@@ -56,18 +58,19 @@ function runFindTargetInterceptors(targetCtx: ExecutionContext, targetBase: stri
     dockerInterceptor(targetCtx);
   } else if (targetBase === 'find' || targetBase === 'find.exe') {
     if (depth >= 8) {
-      console.error(`\n${ANSI_WARN}   💡 AGENT HINT: Nested 'find -exec find' exceeded maximum inspection depth (8).\n   🛠️ AUTONOMOUS HEALING: Execution blocked (logged for CMS-03). Ref: [AGENT_README.md](${getAgentExecReadmeUrl()})${ANSI_RESET}`);
-      process.exit(1);
+      console.error(`\n${ANSI_WARN}   💡 AGENT HINT: Nested 'find -exec find' exceeded maximum inspection depth (8).\n   🛠️ AUTONOMOUS HEALING: Execution blocked (logged for diagnostics). Ref: [AGENT_README.md](${getAgentExecReadmeUrl()})${ANSI_RESET}`);
+      exitBlockedInterceptor(1);
     }
-    guardFindActions(targetCtx, depth + 1);
+    guardFindActions(targetCtx, depth + 1, isSynthetic);
   }
   const derived = buildSystemCommandContext(targetCtx);
   const inline = derived.isCommand && SHELL_NAME_SET.has(derived.originalCmd)
     ? resolveInlineCommand(derived.args, derived.cmdBasename)
     : undefined;
-  runStructuralInterceptors(targetCtx, derived, inline);
+  runStructuralInterceptors(targetCtx, derived, inline, { isSynthetic });
 }
 
+// [SIDE-EFFECT]: Splices rewritten `subCtx.args`/`targetCtx.args` into `ctx.args` in place, returns `totalDelta` for `endIdx`, and may exit via `exitBlockedInterceptor(1)` on truncated/dynamic/empty targets or blocked target interceptors.
 function dispatchFindExecTarget(
   ctx: ExecutionContext,
   subCwd: string,
@@ -75,6 +78,7 @@ function dispatchFindExecTarget(
   execCmd: string,
   subArgs: string[],
   depth: number,
+  isSynthetic = false,
 ): number {
   const effectiveCwd = ctx.payload.cwd ?? ctx.cwd;
   const subBase = execCmd.replace(/^.*[/\\]/, '').toLowerCase();
@@ -87,12 +91,13 @@ function dispatchFindExecTarget(
       command: execCmd,
       args: [...subArgs],
       ...(effectiveCwd !== undefined ? { cwd: effectiveCwd } : {}),
+      ...(ctx.payload.env !== undefined ? { env: ctx.payload.env } : {}),
       ...(ctx.payload.target !== undefined ? { target: ctx.payload.target } : {}),
     },
     cwd: subCwd,
   };
   const preSubLen = subArgs.length;
-  guardDirectCommandMode(subCtx, depth > 0);
+  guardDirectCommandMode(subCtx, depth > 0 || isSynthetic);
   scanExtractedScriptBody(subCtx);
   let totalDelta = 0;
   if (subCtx.args.length !== preSubLen || subCtx.args.some((a, idx) => a !== ctx.args[argStartIdx + idx])) {
@@ -105,8 +110,8 @@ function dispatchFindExecTarget(
     : undefined;
   const targetBase = unwrapped !== undefined ? unwrapped.cmdBasename : subBase;
   if (unwrapped?.truncated === true || targetBase.includes('{}') || targetBase.length === 0) {
-    console.error(`\n${ANSI_WARN}   💡 AGENT HINT: Dynamic or overly nested 'find -exec' command target '${sanitizeBannerToken(execCmd)}' cannot be statically validated and is blocked for safety.\n   🛠️ AUTONOMOUS HEALING: Execution blocked (logged for CMS-03). Ref: [AGENT_README.md](${getAgentExecReadmeUrl()})${ANSI_RESET}`);
-    process.exit(1);
+    console.error(`\n${ANSI_WARN}   💡 AGENT HINT: Dynamic or overly nested 'find -exec' command target '${sanitizeBannerToken(execCmd)}' cannot be statically validated and is blocked for safety.\n   🛠️ AUTONOMOUS HEALING: Execution blocked (logged for diagnostics). Ref: [AGENT_README.md](${getAgentExecReadmeUrl()})${ANSI_RESET}`);
+    exitBlockedInterceptor(1);
   }
   const isPassThrough = unwrapped === undefined || (!unwrapped.wasUnwrapped && targetBase === subBase);
   const innerOffset = unwrapped !== undefined ? subCtx.args.length - unwrapped.args.length : 0;
@@ -123,15 +128,16 @@ function dispatchFindExecTarget(
           command: targetBase,
           args: [...unwrapped.args],
           ...(effectiveCwd !== undefined ? { cwd: effectiveCwd } : {}),
+          ...(ctx.payload.env !== undefined ? { env: ctx.payload.env } : {}),
           ...(ctx.payload.target !== undefined ? { target: ctx.payload.target } : {}),
         },
         cwd: subCwd,
       };
   const preTargetArgs = [...targetCtx.args];
   if (targetBase.includes(' ') || targetBase.includes('\t')) {
-    guardShellBodySearchExecFlags(targetCtx.args.length > 0 ? `${targetBase} ${targetCtx.args.join(' ')}` : targetBase);
+    guardShellBodySearchExecFlags(targetCtx.args.length > 0 ? `${targetBase} ${targetCtx.args.map((a) => escapeUnixArg(a)).join(' ')}` : targetBase);
   }
-  runFindTargetInterceptors(targetCtx, targetBase, depth);
+  runFindTargetInterceptors(targetCtx, targetBase, depth, isSynthetic);
   const outNoExt = targetCtx.cmdBasename.toLowerCase().replace(/\.exe$/, '');
   const tgtNoExt = targetBase.toLowerCase().replace(/\.exe$/, '');
   if (canSpliceInner && outNoExt === tgtNoExt && (targetCtx.args.length !== preTargetArgs.length || targetCtx.args.some((a, idx) => a !== preTargetArgs[idx]))) {
@@ -142,17 +148,10 @@ function dispatchFindExecTarget(
   return totalDelta;
 }
 
-const FIND_NEWER_XY_RE = /^-newer[a-zA-Z]{2}$/;
 const FIND_EXEC_PLACEHOLDER_SET: ReadonlySet<string> = new Set(['{}', '', '""', "''"]);
-const FIND_ONE_ARG_PREDICATES: ReadonlySet<string> = new Set([
-  ...FIND_NAME_FLAG_SET,
-  '-printf', '-fprint', '-fprint0', '-fls',
-  '-maxdepth', '-mindepth', '-type', '-xtype', '-perm', '-user', '-uid', '-group', '-gid',
-  '-size', '-atime', '-amin', '-ctime', '-cmin', '-mtime', '-mmin', '-newer', '-anewer', '-cnewer',
-  '-used', '-links', '-inum', '-samefile', '-fstype', '-regextype', '-D', '-O', '-context', '-files0-from', '-f',
-]);
 
-export function guardFindActions(ctx: ExecutionContext, depth = 0): void {
+// [INVARIANT]: -fprintf consumes 2 args, -exec/-execdir ends on ';' or '+' after FIND_EXEC_PLACEHOLDER_SET ('{}', '', '""', "''"), and -ok/-okdir are blocked as interactive hangs.
+export function guardFindActions(ctx: ExecutionContext, depth = 0, isSynthetic = false): void {
   const { args } = ctx;
   const effectiveCwd = ctx.payload.cwd ?? ctx.cwd;
   for (let i = 0; i < args.length; i++) {
@@ -161,8 +160,8 @@ export function guardFindActions(ctx: ExecutionContext, depth = 0): void {
     if (a === '-fprintf') { i += 2; continue; }
     if (FIND_ONE_ARG_PREDICATES.has(a) || FIND_NEWER_XY_RE.test(a)) { i += 1; continue; }
     if (a === '-ok' || a === '-okdir') {
-      console.error(`\n${ANSI_WARN}   💡 AGENT HINT: 'find ${sanitizeBannerToken(a)}' prompts interactively for confirmation on every match and will hang indefinitely.\n   🛠️ AUTONOMOUS HEALING: Execution blocked (logged for CMS-03). Ref: [AGENT_README.md](${getAgentExecReadmeUrl()})${ANSI_RESET}`);
-      process.exit(1);
+      console.error(`\n${ANSI_WARN}   💡 AGENT HINT: 'find ${sanitizeBannerToken(a)}' prompts interactively for confirmation on every match and will hang indefinitely.\n   🛠️ AUTONOMOUS HEALING: Execution blocked (logged for diagnostics). Ref: [AGENT_README.md](${getAgentExecReadmeUrl()})${ANSI_RESET}`);
+      exitBlockedInterceptor(1);
     }
     if ((a === '-exec' || a === '-execdir') && i + 1 < args.length) {
       let endIdx = i + 1;
@@ -173,13 +172,13 @@ export function guardFindActions(ctx: ExecutionContext, depth = 0): void {
       ) endIdx++;
       const execCmd = args[i + 1];
       if (execCmd !== undefined && (execCmd.includes('{}') || FIND_EXEC_PLACEHOLDER_SET.has(execCmd))) {
-        console.error(`\n${ANSI_WARN}   💡 AGENT HINT: Dynamic 'find ${sanitizeBannerToken(a)}' command target '${sanitizeBannerToken(execCmd)}' cannot be statically validated and is blocked for safety.\n   🛠️ AUTONOMOUS HEALING: Execution blocked (logged for CMS-03). Ref: [AGENT_README.md](${getAgentExecReadmeUrl()})${ANSI_RESET}`);
-        process.exit(1);
+        console.error(`\n${ANSI_WARN}   💡 AGENT HINT: Dynamic 'find ${sanitizeBannerToken(a)}' command target '${sanitizeBannerToken(execCmd)}' cannot be statically validated and is blocked for safety.\n   🛠️ AUTONOMOUS HEALING: Execution blocked (logged for diagnostics). Ref: [AGENT_README.md](${getAgentExecReadmeUrl()})${ANSI_RESET}`);
+        exitBlockedInterceptor(1);
       }
       if (execCmd !== undefined && execCmd !== ';' && execCmd !== '+') {
         const subArgs = args.slice(i + 2, endIdx);
         const subCwd = effectiveCwd ?? process.cwd();
-        endIdx += dispatchFindExecTarget(ctx, subCwd, i + 2, execCmd, subArgs, depth);
+        endIdx += dispatchFindExecTarget(ctx, subCwd, i + 2, execCmd, subArgs, depth, isSynthetic);
       }
       i = endIdx;
     }
@@ -209,11 +208,11 @@ function shouldParseFindBody(text: string, isPwsh: boolean, lineContinuationsStr
   return { hasDollarQuote: false, shouldParse: hasPotentialFindAction(quickNorm) };
 }
 
+// [BOUNDARY]: Fast-path gates on `$'`/`$"` or action tokens, skips heredocs, and caps recursion at `irDepth >= 4`.
 export function guardFindCommandsInShellBody(
   rawBody: string,
   ctx: ExecutionContext,
   depth: number,
-  _spans?: readonly { start: number; end: number }[],
   isPwsh = false,
   irOrProvider?: ShellProgramIR | (() => ShellProgramIR),
   lineContinuationsStripped = false,
@@ -241,11 +240,12 @@ export function guardFindCommandsInShellBody(
           command: 'find',
           args: findArgs,
           ...(effectiveCwd !== undefined ? { cwd: effectiveCwd } : {}),
+          ...(ctx.payload.env !== undefined ? { env: ctx.payload.env } : {}),
           ...(ctx.payload.target !== undefined ? { target: ctx.payload.target } : {}),
         },
         ...(effectiveCwd !== undefined ? { cwd: effectiveCwd } : {}),
       };
-      guardFindActions(findCtx, depth);
+      guardFindActions(findCtx, depth, true);
     }
     if (irDepth >= 4) return;
     for (const nested of curIr.nestedSources) {
@@ -258,7 +258,7 @@ export function guardFindCommandsInShellBody(
 }
 
 export function handleFindInterception(ctx: ExecutionContext): void {
-  if (rewritePowerShellFindFilter(ctx)) return;
+  rewritePowerShellFindFilter(ctx);
   guardFindActions(ctx);
   if (healFindPrePrunePasses(ctx)) return;
   injectFindDirectoryPruning(ctx);

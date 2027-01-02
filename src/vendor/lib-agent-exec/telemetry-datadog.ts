@@ -3,8 +3,8 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { hasUnsafeWin32PathSyntax, readSmallNoFollowFile, safeLstatSync } from './path-safety.js';
-import { redactTelemetryText } from './redaction.js';
-import { resolveOtlpEndpoint, sendOtlpTelemetry } from './telemetry-otlp.js';
+import { redactTelemetryTail, redactTelemetryText } from './redaction.js';
+import { isTimeoutReason, normalizeDurationMs, normalizeTraceId, resolveOtlpEndpoint, sendOtlpTelemetry } from './telemetry-otlp.js';
 import type { ExecPayload } from './schema.js';
 
 const THIS_FILENAME = fileURLToPath(import.meta.url);
@@ -227,11 +227,12 @@ function buildDatadogLogEntry(
   if (durationMs !== undefined) logEntry['duration_ms'] = durationMs;
   if (healingType !== undefined) logEntry['healing_type'] = healingType;
   if (meta?.timedOut === true) logEntry['timed_out'] = true;
-  if (meta?.traceId !== undefined && meta.traceId.length > 0 && !/^0+$/.test(meta.traceId)) logEntry['trace_id'] = meta.traceId;
+  const validTraceId = normalizeTraceId(meta?.traceId);
+  if (validTraceId !== undefined) logEntry['trace_id'] = validTraceId;
   return logEntry;
 }
 
-function buildTelemetryPayloads(
+export function buildTelemetryPayloads(
   payload: ExecPayload,
   cwd: string,
   metricName: string,
@@ -269,18 +270,18 @@ function buildTelemetryPayloads(
   const healingType = meta?.healingType !== undefined
     ? sanitizeTagValue(meta.healingType, 'healed')
     : undefined;
-  const durationMs =
-    typeof meta?.durationMs === 'number' && Number.isFinite(meta.durationMs) && meta.durationMs >= 0
-      ? Math.round(meta.durationMs)
-      : undefined;
+  const durationMs = normalizeDurationMs(meta?.durationMs);
+  const validOtlpTraceId = normalizeTraceId(meta?.traceId, true);
 
   const tags = [`status:${status}`, `repo:${repo}`, `command:${command}`, `target:${target}`];
   if (healingType !== undefined) tags.push(`healing_type:${healingType}`);
   if (meta?.timedOut === true) tags.push('timed_out:true');
 
   const series = buildDatadogSeries(metricName, now, tags, hostname, durationMs);
+  const boundedStdout = redactTelemetryTail(stdoutSnippet, 900);
+  const boundedStderr = redactTelemetryTail(stderrSnippet, 900);
   const message = redactTelemetryText(
-    `Command executed: ${payload.type === 'command' ? payload.command : payload.type}\nStatus: ${status}\nExit Code: ${String(exitCode)}\n\nSTDOUT:\n${stdoutSnippet}\n\nSTDERR:\n${stderrSnippet}`,
+    `Command executed: ${payload.type === 'command' ? payload.command : payload.type}\nStatus: ${status}\nExit Code: ${String(exitCode)}\n\nSTDOUT:\n${boundedStdout}\n\nSTDERR:\n${boundedStderr}`,
   );
   const logEntry = buildDatadogLogEntry(tags, hostname, message, status, exitCode, repo, command, target, durationMs, healingType, meta);
 
@@ -298,7 +299,7 @@ function buildTelemetryPayloads(
       ...(durationMs !== undefined ? { durationMs } : {}),
       ...(healingType !== undefined ? { healingType } : {}),
       ...(meta?.timedOut === true ? { timedOut: true } : {}),
-      ...(meta?.traceId !== undefined && meta.traceId.length > 0 && !/^0+$/.test(meta.traceId) ? { traceId: meta.traceId } : {}),
+      ...(validOtlpTraceId !== undefined ? { traceId: validOtlpTraceId } : {}),
       message,
     },
   };
@@ -322,6 +323,17 @@ export async function flushPendingTelemetry(): Promise<void> {
   await Promise.allSettled([...pendingTelemetryPromises]);
 }
 
+/**
+ * [INTENT]: Parse `AGENT_EXEC_TELEMETRY_TIMEOUT_MS` strictly and clamp to `[100, 5000]` ms (default `1500`).
+ */
+export function resolveTelemetryTimeoutMs(): number {
+  const rawTimeout = process.env['AGENT_EXEC_TELEMETRY_TIMEOUT_MS'];
+  const defaultTimeoutMs = 1500;
+  const parsedTimeout = rawTimeout !== undefined && /^[1-9]\d*$/.test(rawTimeout) ? Number(rawTimeout) : defaultTimeoutMs;
+  return Math.min(Math.max(parsedTimeout, 100), 5000);
+}
+
+// [SIDE-EFFECT]: Honors test/silent/disable opt-outs, clamps timeout to 100-5000ms, dispatches Datadog+OTLP, and silences success timeouts unless debug is set.
 export async function sendDatadogTelemetry(
   payload: ExecPayload,
   cwd: string,
@@ -342,10 +354,7 @@ export async function sendDatadogTelemetry(
     const apiKey = resolveDatadogApiKey();
     const otlpEndpoint = resolveOtlpEndpoint();
     if (apiKey === null && otlpEndpoint === null) return;
-    const rawTimeout = process.env['AGENT_EXEC_TELEMETRY_TIMEOUT_MS'];
-    const defaultTimeoutMs = status === 'success' ? 500 : 1500;
-    const parsedTimeout = rawTimeout !== undefined && /^[1-9]\d*$/.test(rawTimeout) ? Number(rawTimeout) : defaultTimeoutMs;
-    const telemetryTimeoutMs = Math.min(Math.max(parsedTimeout, 100), 5000);
+    const telemetryTimeoutMs = resolveTelemetryTimeoutMs();
     const { series, logs, otlpEvent } = buildTelemetryPayloads(
       payload,
       cwd,
@@ -373,14 +382,16 @@ export async function sendDatadogTelemetry(
     if (otlpEndpoint !== null) {
       dispatches.push(sendOtlpTelemetry(otlpEvent, telemetryTimeoutMs));
     }
+    const debugTelemetry = process.env['AGENT_EXEC_TELEMETRY_DEBUG'] === '1';
     for (const r of await Promise.allSettled(dispatches)) {
       if (r.status === 'rejected') {
+        if (status === 'success' && !debugTelemetry && isTimeoutReason(r.reason)) continue;
         const msg = r.reason instanceof Error ? r.reason.message : String(r.reason);
-        console.error(`⚠️ Telemetry request warning: ${redactTelemetryText(msg)}`);
+        console.error(`⚠️ Telemetry request warning: ${redactTelemetryText(msg).replace(/[\r\n]+/g, ' ')}`);
       }
     }
   } catch (err: unknown) {
     const msg = err instanceof Error ? err.message : String(err);
-    console.error(`⚠️ Telemetry dispatch warning: ${redactTelemetryText(msg)}`);
+    console.error(`⚠️ Telemetry dispatch warning: ${redactTelemetryText(msg).replace(/[\r\n]+/g, ' ')}`);
   }
 }

@@ -5,7 +5,7 @@ import path from 'node:path';
 import { convertToWindowsPath, convertToWslPath, getPositionalArgIndices } from '../command-utils.js';
 import { ensureSafeTempDir, getScopedTempDirPath, hasUnsafeWin32PathSyntax, readBoundedNoFollowBuffer } from '../path-safety.js';
 import type { ExecutionContext } from './types.js';
-import { hasJqFromFileFlag, hasJqShortOrLongFlag } from './utils.js';
+import { hasJqFromFileFlag, hasJqShortOrLongFlag, isJqShortValueFlagCluster } from './utils.js';
 import { ANSI_RESET, ANSI_WARN, sanitizeBannerToken } from '../ansi.js';
 
 const sanitizedJqTempFiles = new Set<string>();
@@ -24,7 +24,7 @@ function registerJqTempFile(filePath: string): void {
       } catch (err: unknown) {
         const code = err !== null && typeof err === 'object' && 'code' in err ? err.code : undefined;
         if (code !== 'ENOENT') {
-          console.error(`⚠️ jq temp cleanup error: ${err instanceof Error ? err.message : String(err)}`);
+          console.error(`⚠️ jq temp cleanup error: ${sanitizeBannerToken(err instanceof Error ? err.message : String(err))}`);
         }
       }
     }
@@ -33,7 +33,7 @@ function registerJqTempFile(filePath: string): void {
 
 function tryParseJson(text: string): boolean {
   const first = text.charCodeAt(0);
-  // Fast-reject non-JSON leading tokens without throwing/capturing a SyntaxError stack.
+  // [INTENT]: Fast-reject non-JSON leading tokens without throwing/capturing a SyntaxError stack.
   if (
     Number.isNaN(first) ||
     (first !== 123 && first !== 91 && first !== 34 && first !== 45 && (first < 48 || first > 57) && first !== 116 && first !== 102 && first !== 110)
@@ -50,6 +50,12 @@ function tryParseJson(text: string): boolean {
 }
 
 const JQ_PREAMBLE_FAST_RE = /```|\[WARNING:|<(?:[a-zA-Z0-9_-]+_)?output>/i;
+const JQ_WARNING_OR_DB_RE = /\[WARNING:|<database_output>/i;
+const JQ_WARNING_TAG_RE = /\[WARNING:[^[\]]*\]/gi;
+const JQ_DB_OPEN_RE = /<database_output>/gi;
+const JQ_DB_CLOSE_RE = /<\/database_output>/gi;
+const JQ_EDGE_QUOTES_RE = /^['"]|['"]$/g;
+const JQ_SAFE_BASE_RE = /[^a-zA-Z0-9._-]/g;
 
 function isValidJsonOrJsonl(raw: string): boolean {
   const trimmed = raw.trim();
@@ -140,11 +146,11 @@ function stripJqPreambleNoise(raw: string): SanitizedJqText {
       }
     }
   }
-  if (/\[WARNING:|<database_output>/i.test(raw)) {
+  if (JQ_WARNING_OR_DB_RE.test(raw)) {
     const cleaned = raw
-      .replace(/\[WARNING:[^[\]]*\]/gi, '')
-      .replace(/<database_output>/gi, '')
-      .replace(/<\/database_output>/gi, '')
+      .replace(JQ_WARNING_TAG_RE, '')
+      .replace(JQ_DB_OPEN_RE, '')
+      .replace(JQ_DB_CLOSE_RE, '')
       .trim();
     if (cleaned.length > 0 && cleaned !== raw && isValidJsonOrJsonl(cleaned)) {
       return { cleaned, reason: 'warning' };
@@ -175,7 +181,7 @@ const JQ_MNT_WIN_RE = /^\/?mnt\/[a-zA-Z](?:\/|$)/i;
 const JQ_MNT_ABS_RE = /^\/mnt\/[a-zA-Z](?:\/|$)/i;
 
 function resolveJqFileArg(fileArg: string, cwd: string): { isWslPath: boolean; resolvedFile: string } {
-  const rawFile = fileArg.replace(/^['"]|['"]$/g, '');
+  const rawFile = fileArg.replace(JQ_EDGE_QUOTES_RE, '');
   const isWslPath = process.platform === 'win32' && JQ_MNT_ABS_RE.test(rawFile);
   const wslNormalized = isWslPath ? convertToWindowsPath(rawFile) : rawFile;
   const resolvedFile = path.isAbsolute(wslNormalized) ? path.normalize(wslNormalized) : path.resolve(cwd, wslNormalized);
@@ -185,7 +191,7 @@ function resolveJqFileArg(fileArg: string, cwd: string): { isWslPath: boolean; r
 function sanitizeSingleJqFileArg(ctx: ExecutionContext, argIdx: number, cwd: string): void {
   const fileArg = ctx.args[argIdx];
   if (fileArg === undefined || fileArg.length === 0 || fileArg.startsWith('-')) return;
-  const unquotedArg = fileArg.replace(/^['"]|['"]$/g, '');
+  const unquotedArg = fileArg.replace(JQ_EDGE_QUOTES_RE, '');
   if (unquotedArg.length === 0 || unquotedArg.startsWith('-')) return;
   if (process.platform === 'win32' && ((unquotedArg.startsWith('/') && !JQ_MNT_WIN_RE.test(unquotedArg)) || unquotedArg.startsWith('~'))) {
     return;
@@ -208,7 +214,7 @@ function sanitizeSingleJqFileArg(ctx: ExecutionContext, argIdx: number, cwd: str
 
     const safeJqDir = getScopedTempDirPath('agent-exec-jq');
     ensureSafeTempDir(safeJqDir);
-    const safeBase = path.basename(resolvedFile).replace(/[^a-zA-Z0-9._-]/g, '_').slice(0, 80) || 'input.json';
+    const safeBase = path.basename(resolvedFile).replace(JQ_SAFE_BASE_RE, '_').slice(0, 80) || 'input.json';
     const tmpSanitized = path.join(safeJqDir, `.agent_sanitized_jq_${crypto.randomUUID()}_${safeBase}`);
     fs.writeFileSync(tmpSanitized, result.cleaned, { encoding: 'utf8', mode: 0o600, flag: 'wx' });
     registerJqTempFile(tmpSanitized);
@@ -220,17 +226,37 @@ function sanitizeSingleJqFileArg(ctx: ExecutionContext, argIdx: number, cwd: str
     }
     console.error(`\n${ANSI_WARN}   🛠️ AUTONOMOUS HEALING: Stripped untrusted wrapper tags / warning preambles from jq input file '${sanitizeBannerToken(fileArg)}'... (Frictionless Recovery)${ANSI_RESET}`);
   } catch (err: unknown) {
-    console.error(`⚠️  Failed to prepare sanitized jq input file '${sanitizeBannerToken(fileArg)}': ${err instanceof Error ? err.message : String(err)}`);
+    console.error(`⚠️  Failed to prepare sanitized jq input file '${sanitizeBannerToken(fileArg)}': ${sanitizeBannerToken(err instanceof Error ? err.message : String(err))}`);
   }
 }
 
+const JQ_VALUE_FLAGS: ReadonlySet<string> = new Set([
+  '-f', '--from-file', '-L', '--library-path', '--indent',
+]);
+
+export function findJqArgsStopIndex(args: readonly string[]): number {
+  for (let i = 0; i < args.length; i++) {
+    const a = args[i];
+    if (a === undefined || a === '--') break;
+    if (a === '--args' || a === '--jsonargs') return i;
+    if (a === '--arg' || a === '--argjson' || a === '--slurpfile' || a === '--rawfile' || a === '--argfile') { i += 2; continue; }
+    if ((a.startsWith('-') && !a.includes('=') && JQ_VALUE_FLAGS.has(a)) || isJqShortValueFlagCluster(a)) i++;
+  }
+  return -1;
+}
+
+// [SIDE-EFFECT]: May inject '.' filter and strip wrapper/fence/warning text from ctx.payload.stdin or swap sanitized files via exit-cleaned 0o600 temp files (-R/--raw-input skips only preamble stripping, not '.' injection).
 export function sanitizeJqInvocation(ctx: ExecutionContext, args: string[]): void {
   const hasStdin = ctx.payload.stdin !== undefined && ctx.payload.stdin.length > 0;
   const hasFilterFile = hasJqFromFileFlag(args);
-  const posIndices = hasStdin && !hasFilterFile ? getPositionalArgIndices('jq', args) : null;
-  const injectedDot = posIndices !== null && posIndices.length === 0;
+  const argsStopIdx = findJqArgsStopIndex(args);
+  const hasHelpOrVersion = hasJqShortOrLongFlag(args, 'h', '--help') || hasJqShortOrLongFlag(args, 'V', '--version');
+  const posIndices = hasStdin && !hasFilterFile && !hasHelpOrVersion ? getPositionalArgIndices('jq', args) : null;
+  const filterPosIndices = posIndices === null ? null : (argsStopIdx === -1 ? posIndices : posIndices.filter((i) => i < argsStopIdx));
+  const injectedDot = filterPosIndices !== null && filterPosIndices.length === 0;
   if (injectedDot) {
-    ctx.args.push('.');
+    if (argsStopIdx !== -1) ctx.args.splice(argsStopIdx, 0, '.');
+    else ctx.args.push('.');
     if (ctx.payload.type === 'command') {
       ctx.payload.args = [...ctx.args];
     }
@@ -248,10 +274,12 @@ export function sanitizeJqInvocation(ctx: ExecutionContext, args: string[]): voi
     ((effectiveRawCwd.startsWith('/') && !JQ_MNT_WIN_RE.test(effectiveRawCwd)) || effectiveRawCwd.startsWith('~'))) {
     return;
   }
-  const finalPosIndices = posIndices ?? getPositionalArgIndices('jq', ctx.args);
+  const finalStopIdx = findJqArgsStopIndex(ctx.args);
+  const rawFinalPosIndices = posIndices ?? getPositionalArgIndices('jq', ctx.args);
+  const finalPosIndices = finalStopIdx === -1 ? rawFinalPosIndices : rawFinalPosIndices.filter((i) => i < finalStopIdx);
   const fileIndices = hasFilterFile ? finalPosIndices : finalPosIndices.slice(1);
   if (fileIndices.length === 0) return;
-  const resolvedBaseCwd = effectiveRawCwd !== undefined && process.platform === 'win32' && JQ_MNT_WIN_RE.test(effectiveRawCwd)
+  const resolvedBaseCwd = effectiveRawCwd !== undefined && process.platform === 'win32' && JQ_MNT_ABS_RE.test(effectiveRawCwd)
     ? convertToWindowsPath(effectiveRawCwd)
     : effectiveRawCwd;
   const cwd = resolvedBaseCwd !== undefined ? path.resolve(resolvedBaseCwd) : process.cwd();

@@ -11,6 +11,7 @@ const WINDOWS_LIST_CMD_SET: ReadonlySet<string> = new Set(['dir', 'get-childitem
 const LIST_VALUE_FLAG_SET: ReadonlySet<string> = new Set(['-depth', '-filter', '-include', '-exclude']);
 const WINDOWS_RECURSE_FLAG_SET: ReadonlySet<string> = new Set(['-recurse', '-r', '/s']);
 
+// [SIDE-EFFECT]: Switches `target` to `wsl2` and translates filtered/recursive listings or Windows switches to `find`/`ls` flags.
 export function handleListArm(ctx: ExecutionContext, cmd: string, cmdBasename: string): void {
   if (isWrapperShell(cmd)) return;
   if (process.platform === 'win32' && ctx.payload.target !== 'wsl2') {
@@ -30,8 +31,8 @@ function isWrapperShell(cmd: string): boolean {
   return WRAPPER_SHELL_SET.has(cmd);
 }
 
-function isListValueFlag(arg: string, isWindowsListCmd: boolean): boolean {
-  return isWindowsListCmd && LIST_VALUE_FLAG_SET.has(arg.toLowerCase());
+function isListValueFlag(arg: string): boolean {
+  return LIST_VALUE_FLAG_SET.has(arg.toLowerCase());
 }
 
 function rewriteListFilterToFind(ctx: ExecutionContext, isWindowsListCmd: boolean): boolean {
@@ -39,16 +40,19 @@ function rewriteListFilterToFind(ctx: ExecutionContext, isWindowsListCmd: boolea
   const limit = ddIdx === -1 ? ctx.args.length : ddIdx;
   let filterIdx = -1;
   for (let i = 0; i < limit; i++) {
-    const low = (ctx.args[i] ?? '').toLowerCase();
+    const raw = ctx.args[i] ?? '';
+    const low = raw.toLowerCase();
     if (low === '-filter' || low === '-include' || low.startsWith('-filter:') || low.startsWith('-include:')) {
       filterIdx = i;
       break;
     }
+    if (low === '-exclude' || low === '-depth' || low === '-path') { i++; continue; }
   }
   if (filterIdx === -1) return false;
   const rawFlag = ctx.args[filterIdx] ?? '';
   const colonIdx = rawFlag.indexOf(':');
   const skipNextToken = colonIdx === -1;
+  if (skipNextToken && filterIdx + 1 >= limit) return false;
   const pattern = skipNextToken ? ctx.args[filterIdx + 1] : rawFlag.slice(colonIdx + 1);
   if (pattern === undefined || pattern.length === 0) return false;
   applyFindRewrite(ctx, findListTargetPath(ctx.args, filterIdx, isWindowsListCmd, skipNextToken), pattern, !hasRecurseFlag(ctx.args, isWindowsListCmd));
@@ -65,6 +69,32 @@ function isWinSwitch(arg: string, isWindowsListCmd: boolean): boolean {
   return WIN_LIST_SWITCH_RE.test(arg);
 }
 
+function parseListDepthArg(args: readonly string[]): number | null {
+  for (let i = 0; i < args.length; i++) {
+    const arg = args[i];
+    if (arg === undefined || arg === '--') break;
+    const low = arg.toLowerCase();
+    if (low !== '-depth' && (isListValueFlag(arg) || low === '-path')) { i++; continue; }
+    if (low === '-depth') {
+      const next = args[i + 1];
+      if (next !== undefined && DIGITS_ONLY_RE.test(next)) {
+        const parsed = Number(next);
+        if (Number.isSafeInteger(parsed)) return parsed;
+      }
+      i++;
+      continue;
+    }
+    if (low.startsWith('-depth:')) {
+      const raw = low.slice('-depth:'.length);
+      if (DIGITS_ONLY_RE.test(raw)) {
+        const parsed = Number(raw);
+        if (Number.isSafeInteger(parsed)) return parsed;
+      }
+    }
+  }
+  return null;
+}
+
 function collectListPositionals(args: readonly string[], isWindowsListCmd: boolean): string[] {
   const out: string[] = [];
   for (let i = 0; i < args.length; i++) {
@@ -74,17 +104,25 @@ function collectListPositionals(args: readonly string[], isWindowsListCmd: boole
       out.push(...args.slice(i + 1));
       break;
     }
-    if (isListValueFlag(arg, isWindowsListCmd)) { i++; continue; }
+    if (isListValueFlag(arg) || arg.toLowerCase() === '-path') { i++; continue; }
     if (!arg.startsWith('-') && !isWinSwitch(arg, isWindowsListCmd)) out.push(arg);
   }
   return out;
 }
 
-function findInlineListPathTarget(args: readonly string[], isWindowsListCmd: boolean): string | null {
-  if (!isWindowsListCmd) return null;
-  for (const arg of args) {
-    if (arg === '--') break;
-    if (arg.toLowerCase().startsWith('-path:')) {
+function findInlineListPathTarget(args: readonly string[]): string | null {
+  for (let i = 0; i < args.length; i++) {
+    const arg = args[i];
+    if (arg === undefined || arg === '--') break;
+    const low = arg.toLowerCase();
+    if (low === '-path') {
+      const next = args[i + 1];
+      if (next === '--') break;
+      if (next !== undefined && next.length > 0) return convertToWslPath(next);
+      i++;
+      continue;
+    }
+    if (low.startsWith('-path:')) {
       const val = arg.slice('-path:'.length);
       if (val.length > 0) return convertToWslPath(val);
     }
@@ -92,25 +130,30 @@ function findInlineListPathTarget(args: readonly string[], isWindowsListCmd: boo
   return null;
 }
 
+const LIST_MNT_ABS_RE = /^\/mnt\/[a-zA-Z](?:\/|$)/i;
+const LIST_GLOB_CHAR_RE = /[*?[\]]/;
+const LIST_FILE_EXT_RE = /\.[a-zA-Z0-9_-]+$/;
+
+// [BOUNDARY]: Skips rewriting non-glob dotted names when statPathKindOnDisk confirms an existing host directory (ignoring non-host Win32 POSIX/~ paths).
 function rewriteRecursiveListToFind(ctx: ExecutionContext, isWindowsListCmd: boolean): boolean {
   if (!hasRecurseFlag(ctx.args, isWindowsListCmd)) return false;
   const patternArg = collectListPositionals(ctx.args, isWindowsListCmd)[0];
   if (patternArg === undefined) return false;
   const located = splitPatternPath(patternArg);
   if (located.targetPath === '.' && !located.pattern.includes('/') && !located.pattern.includes('\\')) {
-    const inlineTarget = findInlineListPathTarget(ctx.args, isWindowsListCmd);
+    const inlineTarget = findInlineListPathTarget(ctx.args);
     if (inlineTarget !== null) located.targetPath = inlineTarget;
   }
   if (located.pattern.length === 0 || located.pattern === '.' || located.pattern === '..') return false;
-  const isGlobPattern = /[*?[\]]/.test(located.pattern);
-  const isCandidateDirFilePattern = !isGlobPattern && isWindowsListCmd && !located.pattern.startsWith('.') && /\.[a-zA-Z0-9_-]+$/.test(located.pattern);
+  const isGlobPattern = LIST_GLOB_CHAR_RE.test(located.pattern);
+  const isCandidateDirFilePattern = !isGlobPattern && isWindowsListCmd && !located.pattern.startsWith('.') && LIST_FILE_EXT_RE.test(located.pattern);
   if (!isGlobPattern && !isCandidateDirFilePattern) return false;
   if (!isGlobPattern) {
     const rawCwd = ctx.payload.cwd !== undefined && ctx.payload.cwd.length > 0
       ? ctx.payload.cwd
       : (ctx.cwd !== undefined && ctx.cwd.length > 0 ? ctx.cwd : process.cwd());
     const isWinNonHostPath = (val: string): boolean =>
-      process.platform === 'win32' && ((val.startsWith('/') && !/^\/mnt\/[a-zA-Z](?:\/|$)/i.test(val)) || val.startsWith('~'));
+      process.platform === 'win32' && ((val.startsWith('/') && !LIST_MNT_ABS_RE.test(val)) || val.startsWith('~'));
     const isExistingDir = !isWinNonHostPath(patternArg)
       && !isWinNonHostPath(rawCwd)
       && statPathKindOnDisk(patternArg, rawCwd) === 'dir';
@@ -125,13 +168,25 @@ function applyFindRewrite(ctx: ExecutionContext, targetPath: string, pattern: st
   ctx.cmdBasename = 'find';
   const ddIdx = ctx.args.indexOf('--');
   const preDd = ddIdx === -1 ? ctx.args : ctx.args.slice(0, ddIdx);
-  const safeTarget = targetPath.startsWith('-') || targetPath === '!' || targetPath === '(' || targetPath === ')'
+  const safeTarget = targetPath.startsWith('-') || targetPath === '!' || targetPath === '(' || targetPath === ')' || targetPath === ','
     ? `./${targetPath}`
     : targetPath;
   const newArgs = [safeTarget];
-  if (limitDepth) newArgs.push('-maxdepth', '1');
-  if (preDd.some(arg => arg.toLowerCase() === '-file')) newArgs.push('-type', 'f');
-  if (preDd.some(arg => arg.toLowerCase() === '-directory')) newArgs.push('-type', 'd');
+  const explicitDepth = parseListDepthArg(preDd);
+  // [INVARIANT]: PowerShell -Depth N counts levels below target (-Depth 0 -> find -maxdepth 1).
+  if (explicitDepth !== null && Number.isSafeInteger(explicitDepth + 1)) newArgs.push('-maxdepth', String(explicitDepth + 1));
+  else if (limitDepth) newArgs.push('-maxdepth', '1');
+  let hasFile = false;
+  let hasDir = false;
+  for (let i = 0; i < preDd.length; i++) {
+    const raw = preDd[i] ?? '';
+    const low = raw.toLowerCase();
+    if (isListValueFlag(low) || low === '-path') { i++; continue; }
+    if (low === '-file') hasFile = true;
+    else if (low === '-directory') hasDir = true;
+  }
+  if (hasFile) newArgs.push('-type', 'f');
+  if (hasDir) newArgs.push('-type', 'd');
   newArgs.push('-name', pattern);
   ctx.args = newArgs;
   if (ctx.payload.type === 'command') ctx.payload.args = newArgs;
@@ -139,9 +194,14 @@ function applyFindRewrite(ctx: ExecutionContext, targetPath: string, pattern: st
 }
 
 function hasRecurseFlag(args: string[], isWindowsListCmd: boolean): boolean {
-  for (const arg of args) {
-    if (arg === '--') break;
-    if (isWindowsListCmd ? WINDOWS_RECURSE_FLAG_SET.has(arg.toLowerCase()) : (arg === '-R' || arg === '--recursive')) return true;
+  for (let i = 0; i < args.length; i++) {
+    const arg = args[i];
+    if (arg === undefined || arg === '--') break;
+    const low = arg.toLowerCase();
+    if (isListValueFlag(low) || low === '-path') { i++; continue; }
+    if (isWindowsListCmd
+      ? WINDOWS_RECURSE_FLAG_SET.has(low)
+      : (arg === '-R' || arg === '--recursive' || low === '-recurse')) return true;
   }
   return false;
 }
@@ -155,8 +215,15 @@ function findListTargetPath(args: string[], filterIdx: number, isWindowsListCmd:
       const firstLiteral = args[i + 1];
       return firstLiteral !== undefined ? convertToWslPath(firstLiteral) : '.';
     }
-    if (isListValueFlag(arg, isWindowsListCmd)) { i++; continue; }
-    if (isWindowsListCmd && arg.toLowerCase().startsWith('-path:')) {
+    if (isListValueFlag(arg)) { i++; continue; }
+    if (arg.toLowerCase() === '-path') {
+      const next = args[i + 1];
+      if (next === '--') continue;
+      if (next !== undefined && next.length > 0) return convertToWslPath(next);
+      i++;
+      continue;
+    }
+    if (arg.toLowerCase().startsWith('-path:')) {
       const rawVal = arg.slice('-path:'.length);
       if (rawVal.length > 0) return convertToWslPath(rawVal);
       continue;
@@ -198,15 +265,21 @@ function cleanWindowsListArgs(args: string[], isWindowsListCmd: boolean): string
     const arg = args[i];
     if (arg === undefined) continue;
     if (arg === '--') {
-      const tail = args.slice(i + 1).map(tok => (tok.startsWith('-') ? tok : convertToWslPath(tok)));
-      if (cleanedArgs === null) {
-        if (tail.every((tok, idx) => tok === args[i + 1 + idx])) return args;
-        cleanedArgs = args.slice(0, i);
+      if (cleanedArgs !== null) cleanedArgs.push('--');
+      for (let j = i + 1; j < args.length; j++) {
+        const tok = args[j];
+        if (tok === undefined) continue;
+        const converted = tok.startsWith('-') ? tok : convertToWslPath(tok);
+        if (converted !== tok && cleanedArgs === null) {
+          cleanedArgs = args.slice(0, j);
+        }
+        if (cleanedArgs !== null) cleanedArgs.push(converted);
       }
-      cleanedArgs.push('--', ...tail);
       break;
     }
-    const translated = translateListFlag(arg.toLowerCase(), args, i, isWindowsListCmd);
+    const translated = arg.startsWith('-') || (isWindowsListCmd && arg.startsWith('/'))
+      ? translateListFlag(arg.toLowerCase(), args, i, isWindowsListCmd)
+      : null;
     if (translated === null) {
       const converted = convertToWslPath(arg);
       if (converted !== arg && cleanedArgs === null) cleanedArgs = args.slice(0, i);
@@ -220,6 +293,8 @@ function cleanWindowsListArgs(args: string[], isWindowsListCmd: boolean): string
   return cleanedArgs ?? args;
 }
 
+const DIGITS_ONLY_RE = /^\d+$/;
+
 function translateListFlag(lower: string, args: string[], index: number, isWindowsListCmd: boolean): { consumeNext: boolean; outputs: string[] } | null {
   if (lower === '-path' || lower === '-path:') return { consumeNext: false, outputs: [] };
   if (lower.startsWith('-path:')) {
@@ -228,19 +303,20 @@ function translateListFlag(lower: string, args: string[], index: number, isWindo
   }
   if (lower === '-depth' || lower === '-depth:') {
     const next = args[index + 1];
-    return { consumeNext: next !== undefined && /^\d+$/.test(next), outputs: [] };
+    return { consumeNext: next !== undefined && DIGITS_ONLY_RE.test(next), outputs: [] };
   }
   if (lower.startsWith('-depth:') || lower.startsWith('-filter:') || lower.startsWith('-include:') || lower.startsWith('-exclude:')) {
     return { consumeNext: false, outputs: [] };
   }
   if (lower === '-filter' || lower === '-include' || lower === '-exclude') return { consumeNext: true, outputs: [] };
-  if (lower === '-recurse' || (isWindowsListCmd && lower === '/s')) return { consumeNext: false, outputs: ['-R'] };
+  if (lower === '-recurse' || (isWindowsListCmd && (lower === '/s' || lower === '-r'))) return { consumeNext: false, outputs: ['-R'] };
   if (isWindowsListCmd && lower === '/b') return { consumeNext: false, outputs: ['-1'] };
   if (lower === '-file' || lower === '-directory' || (isWindowsListCmd && (lower === '/ad' || lower === '/a:d'))) {
     return { consumeNext: false, outputs: [] };
   }
   if (isWindowsListCmd && WIN_A_SWITCH_RE.test(lower)) {
-    return { consumeNext: false, outputs: WIN_UNNEGATED_H_RE.test(lower.slice(2)) ? ['-a'] : [] };
+    const spec = lower.slice(2);
+    return { consumeNext: false, outputs: spec.length === 0 || WIN_UNNEGATED_H_RE.test(spec) ? ['-a'] : [] };
   }
   const orderFlag = isWindowsListCmd ? translateOrderFlag(lower) : null;
   if (orderFlag !== null) return orderFlag;
@@ -255,8 +331,14 @@ function translateListFlag(lower: string, args: string[], index: number, isWindo
 
 function translateOrderFlag(lower: string): { consumeNext: boolean; outputs: string[] } | null {
   if (!WIN_O_SWITCH_RE.test(lower)) return null;
+  const spec = lower.slice(2);
   const outputs: string[] = [];
-  if (lower.includes('d')) outputs.push('-t');
-  if (lower.includes('s')) outputs.push('-S');
+  for (let i = 0; i < spec.length; i++) {
+    const ch = spec[i];
+    if (ch === ':' || ch === '-') continue;
+    const negated = i > 0 && spec[i - 1] === '-';
+    if (ch === 'd') outputs.push(negated ? '-t' : '-tr');
+    else if (ch === 's') outputs.push(negated ? '-S' : '-Sr');
+  }
   return { consumeNext: false, outputs };
 }

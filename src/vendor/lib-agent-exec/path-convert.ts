@@ -1,7 +1,10 @@
 // @ts-nocheck
+// [BOUNDARY]: Lightweight CLI bootstrap leaf — keep free of parser, interceptor, Zod, utils.ts, telemetry, and networking imports.
 import fs from 'node:fs';
 import { hasUnsafeWin32PathSyntax } from './path-safety.js';
-import { stripEdgeDoubleQuotes } from './utils.js';
+function stripEdgeDoubleQuotes(value: string): string {
+  return value.length >= 2 && value.startsWith('"') && value.endsWith('"') ? value.slice(1, -1) : value;
+}
 
 const CMD_SWITCH_CONCAT_RE = /^(?:\/(?:[daquse]|f:(?:on|off)|e:(?:on|off)|v:(?:on|off)|t:[0-9a-f]{2}))*\/([crk])(?::|=)?(.*)$/i;
 
@@ -23,6 +26,9 @@ export function findCmdExeCommandSwitchIndex(args: readonly string[]): number {
 }
 
 const BATCH_CMD_EXT_RE = /\.(?:bat|cmd)$/i;
+const CMD_CRT_NEEDS_QUOTE_RE = /[ \t\v"]/;
+const CMD_CRT_BS_BEFORE_QUOTE_RE = /(?<!\\)(\\+)(")/g;
+const CMD_CRT_QUOTE_RE = /"/g;
 export const WIN_BATCH_TOOLS: ReadonlySet<string> = new Set(['pnpm', 'npm', 'yarn', 'npx', 'pnpx']);
 
 export function formatForCmdExe(args: string[], forBatchFile?: boolean): string[] {
@@ -43,9 +49,8 @@ export function formatForCmdExe(args: string[], forBatchFile?: boolean): string[
   const isBatchTarget = forBatchFile ?? (BATCH_CMD_EXT_RE.test(targetCmd) || WIN_BATCH_TOOLS.has(targetCmdBase));
   const crtJoined = originalCmdAndArgs.map(arg => {
     let crtArg = arg;
-    if (/[ \t\v"]/.test(arg) || arg.length === 0) {
-      // CRT argv quoting doubles backslashes only when they precede a quote (including the closing quote).
-      crtArg = arg.includes('"') ? arg.replace(/(?<!\\)(\\+)(")/g, '$1$1$2').replace(/"/g, '\\"') : arg; // codeql[js/incomplete-sanitization]
+    if (CMD_CRT_NEEDS_QUOTE_RE.test(arg) || arg.length === 0) {
+      crtArg = arg.includes('"') ? arg.replace(CMD_CRT_BS_BEFORE_QUOTE_RE, '$1$1$2').replace(CMD_CRT_QUOTE_RE, '\\"') : arg; // codeql[js/incomplete-sanitization] -- CRT argv quoting doubles only backslashes preceding quotes per Win32 CommandLineToArgvW rules
       let trailingSlashes = 0;
       for (let k = crtArg.length - 1; k >= 0 && crtArg[k] === '\\'; k--) trailingSlashes++;
       if (trailingSlashes > 0) crtArg += '\\'.repeat(trailingSlashes);
@@ -55,29 +60,33 @@ export function formatForCmdExe(args: string[], forBatchFile?: boolean): string[
   }).join(' ');
   let commandLine = '';
   let inQuotes = false;
+  let consecutiveBackslashes = 0;
   // [INVARIANT]: Batch files (.bat/.cmd) re-parse unquoted %* metacharacters after outer cmd.exe strips one caret layer;
   // triple-caret escaping (^^^|) preserves a live caret into %* so |/&/<>/^ never execute as a shell pipe (preventing BatBadBut / OpenWith.exe popups).
   const metaEscapePrefix = isBatchTarget ? '^^^' : '^';
   for (let i = 0; i < crtJoined.length; i++) {
     const char = crtJoined[i];
     if (char === undefined) continue;
-    if (char === '"') {
+    if (char === '\\') {
+      consecutiveBackslashes++;
+      commandLine += char;
+    } else if (char === '"') {
+      consecutiveBackslashes = 0;
       inQuotes = !inQuotes;
       commandLine += char;
     } else if (char === '%') {
       if (inQuotes) {
-        let trailingSlashes = 0;
-        for (let k = commandLine.length - 1; k >= 0 && commandLine[k] === '\\'; k--) {
-          trailingSlashes++;
-        }
-        if (trailingSlashes > 0) commandLine += '\\'.repeat(trailingSlashes);
+        if (consecutiveBackslashes > 0) commandLine += '\\'.repeat(consecutiveBackslashes);
         commandLine += '"^%"';
       } else {
         commandLine += '^%';
       }
+      consecutiveBackslashes = 0;
     } else if (!inQuotes && (char === '&' || char === '|' || char === '<' || char === '>' || char === '^')) {
+      consecutiveBackslashes = 0;
       commandLine += metaEscapePrefix + char;
     } else {
+      consecutiveBackslashes = 0;
       commandLine += char;
     }
   }
@@ -93,6 +102,8 @@ const WIN_DRIVE_PREFIX_RE = /^[a-zA-Z]:[/\\]/;
 // (e.g. psql meta-commands `\dx`, `\dt+`, `\l`, mysql `\s`, `\G`, or backslash escapes `\n`, `\t`)
 // are never WSL root paths (`/dx`); converting them corrupts `docker exec ... psql -c \dx`.
 const SINGLE_LEADING_BACKSLASH_TOKEN_RE = /^\\[^\\/]+$/;
+// [INTENT]: Regex-literal arguments (`\d+\.\d+`, `\bfoo\b`, `\s+\w+`) are not Windows paths; `*`/`?` are illegal in Windows filenames.
+const REGEX_LIKE_BACKSLASH_ARG_RE = /[*?]|\\[dDwWsS](?:[+*?{]|\\|$)|^\\[bB]|\\[bB]$/;
 
 function tryTransformWinDriveToWsl(p: string): string | null {
   const m = WIN_DRIVE_PATH_RE.exec(p);
@@ -138,7 +149,7 @@ export function convertToWslPath(winPath: string): string {
     if (value.includes('\\')) {
       if (SPECIAL_SHELL_META_RE.test(value) || ESCAPED_SHELL_META_RE.test(value)) return winPath;
       const trimmedVal = value.trim();
-      if (SINGLE_LEADING_BACKSLASH_TOKEN_RE.test(trimmedVal)) return winPath;
+      if (SINGLE_LEADING_BACKSLASH_TOKEN_RE.test(trimmedVal) || REGEX_LIKE_BACKSLASH_ARG_RE.test(trimmedVal)) return winPath;
       if (prefix.endsWith(':') && !WIN_DRIVE_PREFIX_RE.test(trimmedVal)) return winPath;
       if (hasUnsafeWin32PathSyntax(trimmedVal)) return winPath;
       if ((value.includes(' ') || trimmedVal.endsWith('\\')) && !fs.existsSync(trimmedVal)) return winPath;
@@ -149,6 +160,7 @@ export function convertToWslPath(winPath: string): string {
   if (!winPath.startsWith('-') && winPath.includes('\\')) {
     if (SPECIAL_SHELL_META_RE.test(winPath) || ESCAPED_SHELL_META_RE.test(winPath)) return winPath;
     if (SINGLE_LEADING_BACKSLASH_TOKEN_RE.test(winPath)) return winPath;
+    if (REGEX_LIKE_BACKSLASH_ARG_RE.test(winPath)) return winPath;
     if (hasUnsafeWin32PathSyntax(winPath)) return winPath;
     if ((winPath.includes(' ') || winPath.endsWith('\\')) && !fs.existsSync(winPath)) return winPath;
     return winPath.replace(/\\/g, '/');
@@ -157,6 +169,8 @@ export function convertToWslPath(winPath: string): string {
   return winPath;
 }
 
+// [INVARIANT]: Stateless (no `g`/`y` flag) case-insensitive WSL `/mnt/<drive>` prefix matcher aligned with `MNT_WIN_RE`.
+export const WSL_MNT_DRIVE_RE = /^\/mnt\/[a-zA-Z](?:\/|$)/i;
 const MNT_WIN_RE = /^\/mnt\/([a-zA-Z])(?:\/(.*))?$/i;
 
 export function convertToWindowsPath(wslPath: string): string {

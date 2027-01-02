@@ -1,17 +1,28 @@
 // @ts-nocheck
 import { KNOWN_RG_LONG_FLAGS, RG_VALUE_FLAG_SET } from '../argv/tool-specs.js';
-import { inspectCombinedShortFlag } from '../command-utils.js';
+import { hasSearchFixedStringsFlag, inspectCombinedShortFlag } from '../command-utils.js';
 import { type ExecutionContext } from './types.js';
 import { ANSI_RESET, ANSI_WARN } from '../ansi.js';
 
 export { KNOWN_RG_LONG_FLAGS, RG_VALUE_FLAG_SET };
 
+const RG_SHORT_PREFIX_RE = /^-[a-zA-Z0-9]+$/;
+
 function isRgSeparateValueFlag(arg: string): boolean {
-  return inspectCombinedShortFlag('rg', arg, RG_VALUE_FLAG_SET).takesSeparateValue;
+  const info = inspectCombinedShortFlag('rg', arg, RG_VALUE_FLAG_SET);
+  return info.takesSeparateValue && (arg.startsWith('--') || RG_SHORT_PREFIX_RE.test(info.shortPrefix));
 }
 
 const RG_SINGLE_HYPHEN_META_RE = /[|()[\]^$+{}]/;
 const RG_SINGLE_HYPHEN_ESC_RE = /\\[bBwWdDsS]/;
+
+function isRgAttachedValueShortFlag(arg: string): boolean {
+  const info = inspectCombinedShortFlag('rg', arg, RG_VALUE_FLAG_SET);
+  if (!info.hasAttachedValue || !RG_SHORT_PREFIX_RE.test(info.shortPrefix)) return false;
+  // [INVARIANT]: `-r$1` is a valid `--replace` operand, whereas `-rn\b|-R\b` (alternation `|` or regex word/class escape) is a hyphen-prefixed regex pattern.
+  if (info.tailChar === 'r' && (arg.includes('|') || RG_SINGLE_HYPHEN_ESC_RE.test(arg))) return false;
+  return true;
+}
 
 export function unquoteRgArg(arg: string): string {
   if (arg.length < 2) return arg;
@@ -29,7 +40,12 @@ export function isRgHyphenCandidateFlag(arg: string): boolean {
     const baseFlag = (eqIdx === -1 ? arg : arg.slice(0, eqIdx)).toLowerCase();
     return !RG_VALUE_FLAG_SET.has(baseFlag) && !KNOWN_RG_LONG_FLAGS.has(baseFlag);
   }
-  return arg.length > 2 && !RG_VALUE_FLAG_SET.has(arg) && (RG_SINGLE_HYPHEN_META_RE.test(arg) || RG_SINGLE_HYPHEN_ESC_RE.test(arg));
+  return (
+    arg.length > 2
+    && !RG_VALUE_FLAG_SET.has(arg)
+    && !isRgAttachedValueShortFlag(arg)
+    && (RG_SINGLE_HYPHEN_META_RE.test(arg) || RG_SINGLE_HYPHEN_ESC_RE.test(arg))
+  );
 }
 
 function listNonFlagArgs(args: readonly string[]): string[] {
@@ -59,7 +75,9 @@ function scanForHyphenPatternIndex(args: readonly string[], getAreAllNonFlagPath
       isUnknownLongFlag = !RG_VALUE_FLAG_SET.has(baseFlag) && !KNOWN_RG_LONG_FLAGS.has(baseFlag);
     }
     const isSingleHyphenRegex = !isLong && unquoted.startsWith('-') && unquoted.length > 2
-      && !RG_VALUE_FLAG_SET.has(unquoted) && (RG_SINGLE_HYPHEN_META_RE.test(unquoted) || RG_SINGLE_HYPHEN_ESC_RE.test(unquoted));
+      && !RG_VALUE_FLAG_SET.has(unquoted)
+      && !isRgAttachedValueShortFlag(unquoted)
+      && (RG_SINGLE_HYPHEN_META_RE.test(unquoted) || RG_SINGLE_HYPHEN_ESC_RE.test(unquoted));
     if (unquoted.startsWith('\\-') || ((isUnknownLongFlag || isSingleHyphenRegex) && getAreAllNonFlagPathsOrEmpty())) return i;
   }
   return -1;
@@ -89,11 +107,14 @@ function applyRipgrepHyphenSeparator(ctx: ExecutionContext, candidateIdx: number
   const rawPat = ctx.args[candidateIdx];
   if (rawPat === undefined) return;
   const unquotedPat = unquoteRgArg(rawPat);
+  // [INVARIANT]: Under `-F` a leading `\-` is a literal backslash, not an escaped hyphen; stripping it would change the searched string.
+  if (unquotedPat.startsWith('\\-') && hasSearchFixedStringsFlag('rg', ctx.args)) return;
   if (unquotedPat.startsWith('\\-')) ctx.args[candidateIdx] = unquotedPat.slice(1);
   else if (unquotedPat.startsWith('-')) ctx.args[candidateIdx] = unquotedPat;
   else return;
   const hasTrailingFlag = ctx.args.slice(candidateIdx + 1).some(a => a.startsWith('-'));
-  const sep = hasTrailingFlag ? '-e' : '--';
+  const hasPrecedingPositional = listNonFlagArgs(ctx.args.slice(0, candidateIdx)).length > 0;
+  const sep = hasTrailingFlag || hasPrecedingPositional ? '-e' : '--';
   ctx.args.splice(candidateIdx, 0, sep);
   if (ctx.payload.type === 'command') ctx.payload.args = [...ctx.args];
   console.error(`\n${ANSI_WARN}   🛠️ AUTONOMOUS HEALING: Detected hyphen-prefixed search pattern in 'rg'. Injecting '${sep}' separator to prevent flag parsing errors... (Frictionless Recovery)${ANSI_RESET}`);

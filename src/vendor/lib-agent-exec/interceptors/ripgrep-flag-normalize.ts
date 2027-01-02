@@ -1,16 +1,18 @@
 // @ts-nocheck
-import { RG_VALUE_FLAGS as RG_VALUE_FLAGS_LIST, extractLeadingShortFlags, healFragmentedQuotes, inspectCombinedShortFlag } from '../command-utils.js';
+import { RG_VALUE_FLAG_SET } from '../argv/tool-specs.js';
+import { extractLeadingShortFlags, healFragmentedQuotes, inspectCombinedShortFlag } from '../command-utils.js';
 import { rejoinSplitRipgrepGlobFlags, stripRipgrepPsCommonParams } from './ripgrep-ps-params.js';
 import { unbundleSearchCommandArgs } from './search-flag-unpack.js';
 import { type ExecutionContext } from './types.js';
-import { ANSI_RESET, ANSI_WARN } from '../ansi.js';
+import { ANSI_RESET, ANSI_WARN, sanitizeBannerToken } from '../ansi.js';
 
 export const RG_KNOWN_ENCODINGS = new Set([
   'utf8', 'utf16', 'utf16le', 'utf16be', 'ascii', 'usascii', 'latin1',
   'windows1252', 'cp1252', 'iso88591', 'gbk', 'eucjp', 'shiftjis', 'none', 'auto',
 ]);
 
-const RG_VALUE_FLAGS = new Set<string>(RG_VALUE_FLAGS_LIST);
+const RG_VALUE_FLAGS = RG_VALUE_FLAG_SET;
+const GREP_STYLE_GLOB_VALUE_FLAGS: ReadonlySet<string> = new Set(['--include', '--exclude', '--exclude-dir']);
 
 const RG_ENCODING_SEP_RE = /[-_]/g;
 
@@ -18,7 +20,7 @@ export function isKnownRgEncoding(value: string): boolean {
   return RG_KNOWN_ENCODINGS.has(value.trim().toLowerCase().replace(RG_ENCODING_SEP_RE, ''));
 }
 
-function isGrepExtendedBeforeFlag(arg: string, nextArg: string | undefined): boolean {
+export function isGrepExtendedBeforeFlag(arg: string, nextArg: string | undefined): boolean {
   return nextArg !== undefined && nextArg.startsWith('-') && arg.includes('E') && splitRgExtendedCluster(arg) !== null;
 }
 
@@ -42,7 +44,7 @@ function countRgNonValuePositionals(args: readonly string[]): { count: number; h
       ) {
         hasPatternFlag = true;
       }
-      if ((!isGrepExtendedBeforeFlag(arg, args[i + 1]) && info.takesSeparateValue) || arg === '-r') i++;
+      if ((!isGrepExtendedBeforeFlag(arg, args[i + 1]) && info.takesSeparateValue) || arg === '-r' || GREP_STYLE_GLOB_VALUE_FLAGS.has(arg)) i++;
       continue;
     }
     count++;
@@ -72,7 +74,8 @@ function hasAllUniqueTailChars(arg: string): boolean {
   return true;
 }
 
-function shouldKeepBareRipgrepR(
+// [INVARIANT]: Retains `-r` when next token looks like a `--replace` operand (empty, `$`-backref including hyphen-prefixed `--$1`, or excess positional), not grep recursive.
+export function shouldKeepBareRipgrepR(
   args: readonly string[],
   idx: number,
   getPositionalSummary: () => { count: number; hasPatternFlag: boolean },
@@ -80,10 +83,28 @@ function shouldKeepBareRipgrepR(
   const nextArg = args[idx + 1];
   if (nextArg === undefined) return false;
   if (nextArg === '') return true;
-  if (nextArg.startsWith('-')) return false;
   if (RG_DOLLAR_BACKREF_RE.test(nextArg)) return true;
+  if (nextArg.startsWith('-')) return false;
   const { count, hasPatternFlag } = getPositionalSummary();
   return hasPatternFlag ? count >= 1 : count >= 2;
+}
+
+function tryStripRecursiveCluster(arg: string, shortPrefix: string, args: readonly string[], idx: number, skipExtendedFlagNext: boolean): { pushed: string[]; skipNext: boolean } | null {
+  if (!arg.includes('r') && !arg.includes('R')) return null;
+  if (arg.includes('E') && splitRgExtendedCluster(arg) !== null) return null;
+  const hasAttachedOperand = shortPrefix.length < arg.length && !shortPrefix.endsWith('r') && !shortPrefix.endsWith('R');
+  const shouldStripCluster = !hasAttachedOperand && RG_ALNUM_FLAG_RE.test(arg) && (
+    shortPrefix.includes('R')
+    || (shortPrefix.includes('r') && arg !== '-r' && !arg.endsWith('r') && RG_REC_CLUSTER_RE.test(arg) && hasAllUniqueTailChars(arg))
+  );
+  if (!shouldStripCluster) return null;
+  const withoutR = arg.replace(/[Rr]/g, '');
+  if (withoutR === '-') return { pushed: [], skipNext: false };
+  const tail = withoutR[withoutR.length - 1];
+  if (!skipExtendedFlagNext && tail !== undefined && RG_VALUE_FLAGS.has(`-${tail}`) && idx + 1 < args.length) {
+    return { pushed: [withoutR, args[idx + 1] ?? ''], skipNext: true };
+  }
+  return { pushed: [withoutR], skipNext: false };
 }
 
 function stripRipgrepRecursiveFlags(args: string[]): { args: string[]; stripped: boolean } {
@@ -110,7 +131,7 @@ function stripRipgrepRecursiveFlags(args: string[]): { args: string[]; stripped:
       continue;
     }
     const skipExtendedFlagNext = isGrepExtendedBeforeFlag(arg, args[idx + 1]);
-    if (!skipExtendedFlagNext && RG_VALUE_FLAGS.has(arg) && idx + 1 < args.length) {
+    if (!skipExtendedFlagNext && (RG_VALUE_FLAGS.has(arg) || GREP_STYLE_GLOB_VALUE_FLAGS.has(arg)) && idx + 1 < args.length) {
       cleaned?.push(arg, args[idx + 1] ?? '');
       idx++;
       continue;
@@ -128,18 +149,12 @@ function stripRipgrepRecursiveFlags(args: string[]): { args: string[]; stripped:
       continue;
     }
     const shortPrefix = extractLeadingShortFlags('rg', arg);
-    if (arg.includes('r') || arg.includes('R')) {
-      const hasAttachedOperand = shortPrefix.length < arg.length && !shortPrefix.endsWith('r') && !shortPrefix.endsWith('R');
-      const shouldStripCluster = !hasAttachedOperand && RG_ALNUM_FLAG_RE.test(arg) && (
-        shortPrefix.includes('R')
-        || (shortPrefix.includes('r') && arg !== '-r' && !arg.endsWith('r') && RG_REC_CLUSTER_RE.test(arg) && hasAllUniqueTailChars(arg))
-      );
-      if (shouldStripCluster) {
-        cleaned ??= args.slice(0, idx);
-        const withoutR = arg.replace(/[Rr]/g, '');
-        if (withoutR !== '-') cleaned.push(withoutR);
-        continue;
-      }
+    const recStrip = tryStripRecursiveCluster(arg, shortPrefix, args, idx, skipExtendedFlagNext);
+    if (recStrip !== null) {
+      cleaned ??= args.slice(0, idx);
+      if (recStrip.pushed.length > 0) cleaned.push(...recStrip.pushed);
+      if (recStrip.skipNext) idx++;
+      continue;
     }
     if (!skipExtendedFlagNext && arg.length === shortPrefix.length && shortPrefix.length > 1 && RG_VALUE_FLAGS.has(`-${shortPrefix[shortPrefix.length - 1]}`) && idx + 1 < args.length) {
       cleaned?.push(arg, args[idx + 1] ?? '');
@@ -159,9 +174,9 @@ interface FlagStep {
   extra: number;
 }
 
-function negatedGlob(pattern: string): string {
-  return pattern.startsWith('!') ? pattern : `!${pattern}`;
-}
+// [INVARIANT]: grep `--exclude-dir=NAME` matches at any depth, but an rg glob containing a slash is root-anchored, so slash-free names need a `**/` prefix.
+const excludeDirGlob = (norm: string): string => (norm.includes('/') || norm.includes('\\') ? `!${norm}/**` : `!**/${norm}/**`);
+const negatedGlob = (pattern: string): string => (pattern.startsWith('!') ? pattern : `!${pattern}`);
 
 function translateExtendedRegex(args: string[], index: number, forcePattern = false): FlagStep {
   if (index + 1 >= args.length) {
@@ -182,9 +197,7 @@ function translateExtendedRegex(args: string[], index: number, forcePattern = fa
 
 const GREP_E_CLUSTER_BOOL_RE = /^[rRniIlLwFvcqHsSoxuPU]+$/;
 
-/**
- * [INTENT]: Split bundled grep-style `-E` clusters (`-nE`, `-En`, `-iEn`, `-EP`, `-EU`) into remaining flags while skipping real `--encoding` values.
- */
+// [INTENT]: Split bundled grep-style `-E` clusters (`-nE`, `-En`, `-iEn`, `-EP`, `-EU`) into remaining flags while skipping real `--encoding` values.
 export function splitRgExtendedCluster(arg: string): { leadFlags: string; hadAttachedBoolSuffix: boolean } | null {
   if (arg === '-E') return { leadFlags: '', hadAttachedBoolSuffix: false };
   if (!arg.startsWith('-') || arg.startsWith('--') || !arg.includes('E')) return null;
@@ -264,11 +277,14 @@ function translateGrepStyleArg(args: string[], index: number, arg: string): Flag
   if (arg === '--exclude-dir' && index + 1 < args.length) {
     const dir = args[index + 1];
     if (dir === undefined) return UNTOUCHED_FLAG_STEP;
-    return { handled: true, convertedGlob: true, convertedExtReason: null, pushed: ['-g', `!${dir}/**`], extra: 1 };
+    const norm = dir.replace(/^!+/, '').replace(/[/\\]+$/, '');
+    if (norm.length === 0) return { handled: true, convertedGlob: false, convertedExtReason: null, pushed: [], extra: 1 };
+    return { handled: true, convertedGlob: true, convertedExtReason: null, pushed: ['-g', excludeDirGlob(norm)], extra: 1 };
   }
   if (arg.startsWith('--exclude-dir=')) {
-    const dir = arg.slice('--exclude-dir='.length);
-    return { handled: true, convertedGlob: true, convertedExtReason: null, pushed: [`-g=!${dir}/**`], extra: 0 };
+    const norm = arg.slice('--exclude-dir='.length).replace(/^!+/, '').replace(/[/\\]+$/, '');
+    if (norm.length === 0) return { handled: true, convertedGlob: false, convertedExtReason: null, pushed: [], extra: 0 };
+    return { handled: true, convertedGlob: true, convertedExtReason: null, pushed: [`-g=${excludeDirGlob(norm)}`], extra: 0 };
   }
   return UNTOUCHED_FLAG_STEP;
 }
@@ -316,19 +332,12 @@ function isGlobExtStartChar(code: number): boolean {
   return (code >= 65 && code <= 90) || (code >= 97 && code <= 122) || (code >= 48 && code <= 57) || code === 95 || code === 45;
 }
 
-function sanitizeLogToken(value: string): string {
-  for (let i = 0; i < value.length; i++) {
-    const code = value.charCodeAt(i);
-    if (code < 32 || (code >= 127 && code <= 159)) {
-      let cleaned = value.slice(0, i);
-      for (let j = i + 1; j < value.length; j++) {
-        const c = value.charCodeAt(j);
-        if (c >= 32 && (c < 127 || c > 159)) cleaned += value[j] ?? '';
-      }
-      return cleaned;
-    }
-  }
-  return value;
+function isPsCommonParamPrefix(a: string): boolean {
+  if (a.length < 12) return false;
+  const c1 = a.charCodeAt(1) | 32;
+  if (c1 !== 101 && c1 !== 119 && c1 !== 105) return false;
+  const lower = a.slice(0, 18).toLowerCase();
+  return lower.startsWith('-erroraction') || lower.startsWith('-warningaction') || lower.startsWith('-informationaction');
 }
 
 function scanRgCandidateFlags(args: readonly string[]): {
@@ -343,10 +352,12 @@ function scanRgCandidateFlags(args: readonly string[]): {
   let hasGrepStyleCandidate = false;
   let hasPsCommonParamCandidate = false;
   let hasSplitGlobCandidate = false;
+  let expectValue = false;
   for (let i = 0; i < args.length; i++) {
     const a = args[i];
     if (a === undefined) continue;
     if (!hasQuotes && hasQuoteHealerTrigger(a)) hasQuotes = true;
+    if (expectValue) { expectValue = false; continue; }
     if (a === '--') {
       for (let j = i + 1; j < args.length && !hasQuotes; j++) {
         const tail = args[j];
@@ -355,28 +366,26 @@ function scanRgCandidateFlags(args: readonly string[]): {
       break;
     }
     if (!a.startsWith('-')) continue;
-    if (!hasSplitGlobCandidate && a.endsWith('*') && a.includes('=')) {
-      const next = args[i + 1];
-      if (next !== undefined && next.length >= 2 && next.charCodeAt(0) === 46 && isGlobExtStartChar(next.charCodeAt(1))) {
-        hasSplitGlobCandidate = true;
-      }
+    const nextArg = args[i + 1];
+    if (!hasSplitGlobCandidate && a.endsWith('*') && a.includes('=') && nextArg !== undefined && nextArg.length >= 2 && nextArg.charCodeAt(0) === 46 && isGlobExtStartChar(nextArg.charCodeAt(1))) {
+      hasSplitGlobCandidate = true;
     }
     if (a === '--recursive') hasRecursiveCandidate = true;
     else if (a.startsWith('--include') || a.startsWith('--exclude')) hasGrepStyleCandidate = true;
     else if (!a.startsWith('--')) {
-      if (!hasPsCommonParamCandidate && a.length >= 12) {
-        const lower = a.toLowerCase();
-        if (lower.startsWith('-erroraction') || lower.startsWith('-warningaction') || lower.startsWith('-informationaction')) {
-          hasPsCommonParamCandidate = true;
-        }
-      }
+      if (!hasPsCommonParamCandidate && isPsCommonParamPrefix(a)) hasPsCommonParamCandidate = true;
       if (a.includes('r') || a.includes('R')) hasRecursiveCandidate = true;
       if (a.includes('E')) hasGrepStyleCandidate = true;
+    }
+    const isBareRecursive = a === '-r' && nextArg !== undefined && nextArg.startsWith('-');
+    if (!isBareRecursive && !isGrepExtendedBeforeFlag(a, nextArg)) {
+      expectValue = inspectCombinedShortFlag('rg', a, RG_VALUE_FLAGS).takesSeparateValue || GREP_STYLE_GLOB_VALUE_FLAGS.has(a);
     }
   }
   return { hasQuotes, hasRecursiveCandidate, hasGrepStyleCandidate, hasPsCommonParamCandidate, hasSplitGlobCandidate };
 }
 
+// [SIDE-EFFECT]: Ordered normalization (unbundle, quote heal, split-glob rejoin, PS strip, `-r/-R`, grep `-E`/glob); mutates `ctx.args`/`payload.args` + stderr banners.
 export function normalizeRipgrepInvocation(
   ctx: ExecutionContext,
   getKindCache?: () => Map<string, 'dir' | 'file' | 'none'>,
@@ -413,7 +422,7 @@ export function normalizeRipgrepInvocation(
   if (ctx.payload.type === 'command') ctx.payload.args = ctx.args;
   if (splitGlob !== null && splitGlob.rejoined.length > 0) {
     for (const pair of splitGlob.rejoined) {
-      console.error(`\n${ANSI_WARN}   🛠️ AUTONOMOUS HEALING: Recombining PowerShell-split 'rg' glob flag '${sanitizeLogToken(pair.from)}' into '${sanitizeLogToken(pair.to)}'... (Frictionless Recovery)${ANSI_RESET}`);
+      console.error(`\n${ANSI_WARN}   🛠️ AUTONOMOUS HEALING: Recombining PowerShell-split 'rg' glob flag '${sanitizeBannerToken(pair.from)}' into '${sanitizeBannerToken(pair.to)}'... (Frictionless Recovery)${ANSI_RESET}`);
     }
   }
   if (psCleaned?.stripped === true) {

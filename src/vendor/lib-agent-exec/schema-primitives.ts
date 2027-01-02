@@ -1,4 +1,5 @@
 // @ts-nocheck
+// [BOUNDARY]: Primitive schema building blocks for PayloadSchema; downstream modules trust sanitized strings.
 import { z } from 'zod';
 import { hasUnsafeWin32PathSyntax } from './path-safety.js';
 
@@ -8,13 +9,21 @@ export const MAX_WEBHOOK_TEMPLATE_BYTES = 256 * 1024;
 
 const UNSAFE_STRING_CHAR_RE = /[\0\r\uFEFF]/;
 
-// [BOUNDARY]: Primitive schema building blocks for PayloadSchema; downstream modules trust sanitized strings.
+export function hasUnsafeStringChars(val: string): boolean {
+  return UNSAFE_STRING_CHAR_RE.test(val);
+}
+
 export const noNullString = z.string().refine(val => !val.includes('\0'), 'Must not contain null bytes');
 
 export const safeString = z.string().superRefine((val, ctx) => {
   if (!UNSAFE_STRING_CHAR_RE.test(val)) return;
   if (val.includes('\0')) ctx.addIssue({ code: 'custom', message: 'Must not contain null bytes' });
-  if (val.includes('\r')) ctx.addIssue({ code: 'custom', message: 'Must not contain carriage returns' });
+  if (val.includes('\r')) {
+    ctx.addIssue({
+      code: 'custom',
+      message: 'Must not contain carriage returns (in PowerShell double-quoted strings, backtick-r expands to CR; use single quotes or escape backticks)',
+    });
+  }
   if (val.includes('\uFEFF')) ctx.addIssue({ code: 'custom', message: 'Must not contain BOMs' });
 });
 
@@ -61,6 +70,7 @@ const TARGET_WINDOWS_ALIAS_SET: ReadonlySet<string> = new Set(TARGET_WINDOWS_ALI
 
 export function normalizeTarget(raw: string): 'windows' | 'wsl2' | null {
   if (raw === 'windows' || raw === 'wsl2') return raw;
+  if (UNSAFE_STRING_CHAR_RE.test(raw)) return null;
   const v = raw.trim().toLowerCase();
   if (TARGET_WSL2_ALIAS_SET.has(v)) return 'wsl2';
   if (TARGET_WINDOWS_ALIAS_SET.has(v)) return 'windows';
@@ -96,8 +106,11 @@ function makeSafeRecordSchema(
   valSchema: z.ZodType<string>,
 ): z.ZodType<Record<string, string>> {
   return z.unknown()
-    .refine((raw): raw is Record<string, unknown> => typeof raw === 'object' && raw !== null && !Array.isArray(raw), `${field} must be an object`)
     .superRefine((raw, ctx) => {
+      if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) {
+        ctx.addIssue({ code: 'custom', message: `${field} must be an object` });
+        return;
+      }
       const keys = Object.keys(raw);
       if (keys.length > maxKeys) {
         ctx.addIssue({ code: 'custom', message: `${field} exceeds maximum key limit of ${maxKeys}` });

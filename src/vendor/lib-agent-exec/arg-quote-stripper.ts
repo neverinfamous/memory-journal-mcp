@@ -1,4 +1,8 @@
 // @ts-nocheck
+/**
+ * [INTENT]: Strips redundant wrapping quotes from CLI arguments before spawning child processes.
+ * [INVARIANT]: Exempts --argjson, double-quoted jq/gh filters, literal/unanchored single-token search patterns (or any -F/fgrep pattern), and inline shell scripts.
+ */
 import { scanArgv } from './argv/argv-scanner.js';
 import { findPosixShellCAndBody, findPwshInlineScriptStartIndexFromArgs } from './argv/shell-cli-parsers.js';
 import { getToolArgvSpec, normalizeToolBasename } from './argv/tool-specs.js';
@@ -53,6 +57,13 @@ function findPwshInlineScriptStartIndex(cmd: string, args: readonly string[]): n
   return findPwshInlineScriptStartIndexFromArgs(args);
 }
 
+function isLiteralQuotedSearchPattern(arg: string, hasFixed: boolean): boolean {
+  if (hasFixed) return true;
+  const inner = arg.slice(1, -1);
+  // [INVARIANT]: Anchored regex patterns (e.g. `"^foo$"` / `'^foo$'`) are shell-quoted regexes, not literal quoted strings.
+  return !/\s/.test(inner) && !inner.startsWith('^') && !inner.endsWith('$');
+}
+
 export function collectSearchLiteralQuoteExemptIndices(
   cmd: string,
   args: readonly string[],
@@ -60,7 +71,7 @@ export function collectSearchLiteralQuoteExemptIndices(
 ): Set<number> | null {
   const base = normalizeToolBasename(cmd);
   if (!SEARCH_BASENAMES.has(base)) return null;
-  const hasFixed = scanSearchMatcherFlags(cmd, args).fixedStrings;
+  const hasFixed = base === 'fgrep' || scanSearchMatcherFlags(cmd, args).fixedStrings;
   const valueFlags = Object.hasOwn(FLAGS_WITH_ARG_SET_BY_TOOL, base) ? FLAGS_WITH_ARG_SET_BY_TOOL[base] : undefined;
   let exempt: Set<number> | null = null;
   for (let i = 0; i < args.length; i++) {
@@ -70,14 +81,14 @@ export function collectSearchLiteralQuoteExemptIndices(
     const shortInfo = inspectCombinedShortFlag(base, a, valueFlags);
     const isPatternOpt = a === '-e' || a === '--regexp' || (shortInfo.tailChar === 'e' && shortInfo.takesSeparateValue);
     if (isPatternOpt && i + 1 < args.length) {
-      if (hasFixed || !/\s/.test((args[i + 1] ?? '').slice(1, -1))) (exempt ??= new Set()).add(i + 1);
+      if (isLiteralQuotedSearchPattern(args[i + 1] ?? '', hasFixed)) (exempt ??= new Set()).add(i + 1);
       i++;
       continue;
     }
     if (shortInfo.takesSeparateValue) i++;
   }
   const patIdx = precomputedPatternIdx !== undefined ? precomputedPatternIdx : findPatternExprIndex(cmd, args);
-  if (patIdx !== -1 && (hasFixed || !/\s/.test((args[patIdx] ?? '').slice(1, -1)))) (exempt ??= new Set()).add(patIdx);
+  if (patIdx !== -1 && isLiteralQuotedSearchPattern(args[patIdx] ?? '', hasFixed)) (exempt ??= new Set()).add(patIdx);
   return exempt;
 }
 
@@ -103,6 +114,7 @@ export function collectJqFilterQuoteExemptIndices(cmd: string, args: readonly st
     if (spec === undefined) return EMPTY_INDEX_SET;
     const tokens = scanArgv(args, spec);
     for (const token of tokens) {
+      // [INVARIANT]: Double-quoted "-f"/"--from-file" is a jq filter string, not the from-file flag.
       if (
         token.kind === 'flag' &&
         !(token.isQuotedRaw && token.raw.startsWith('"')) &&

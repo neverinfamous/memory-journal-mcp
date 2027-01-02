@@ -20,10 +20,10 @@ import {
   type PathProbeCache,
 } from './path-healer.js';
 
-const MODIFIER_RE = /^(.+?)[._-](?:handlers?|controllers?|services?|routes?|routers?|schemas?|tools?|tests?|specs?|utils?|adapters?|creates?|drops?|updates?|deletes?|gets?|lists?|reads?|writes?|adds?|removes?)\.(ts|js|tsx|jsx|mjs|cjs)$/i;
+const MODIFIER_RE = /^(.+?)[._-](?:handlers?|controllers?|services?|routes?|routers?|schemas?|tools?|utils?|adapters?|creates?|drops?|updates?|deletes?|gets?|lists?|reads?|writes?|adds?|removes?)\.(ts|js|tsx|jsx|mjs|cjs)$/i;
 const PREFIX_RE = /^(?:creates?|drops?|updates?|deletes?|gets?|lists?|reads?|writes?|adds?|removes?|finds?|search)[._-](.+?)\.(ts|js|tsx|jsx|mjs|cjs)$/i;
 const CODE_EXT_RE = /\.(ts|js|tsx|jsx|mjs|cjs)$/i;
-const TEST_FILE_RE = /\.(?:test|spec)\.(?:ts|js|tsx|jsx|mjs|cjs)$/i;
+const TEST_FILE_RE = /[._-](?:tests?|specs?)\.(?:ts|js|tsx|jsx|mjs|cjs|mts|cts)$/i;
 const TOKEN_PERM_SPLIT_RE = /[-_.]+/;
 const WHITESPACE_RE = /\s/;
 const COMPOUND_SPLIT_RE = /[-_.]/;
@@ -114,7 +114,7 @@ function collectModifierCandidates(dir: string, base: string, allowDirs: boolean
   const stripped = `${stem}.${ext}`;
   pushFile(results, dir, stripped, probeChild);
   pushAltStems(results, dir, stemOfName(stripped), `.${ext}`.toLowerCase(), ['.ts', '.js', '.tsx', '.jsx', '.mjs', '.cjs'], probeChild);
-  if (probeChild(stem) === 'dir') pushBarrelMatch(results, path.join(dir, stem), allowDirs, false, cache, true);
+  if (probeChild(stem) === 'dir') pushBarrelMatch(results, path.join(dir, stem), allowDirs, true, cache, true);
 }
 
 function collectPrefixCandidates(dir: string, base: string, results: string[], probeChild: ChildKindProbe): void {
@@ -184,8 +184,9 @@ function getDirNormIndex(entries: readonly Dirent[]): DirNormIndex {
   for (const entry of entries) {
     if (isIgnoredEntryName(entry.name)) continue;
     pushBucketEntry(index.byNormFull, normalizedEntryKey(entry.name), entry);
-    const stem = entry.isDirectory() ? entry.name : stemOfName(entry.name);
-    pushBucketEntry(index.byNormStem, normalizedEntryKey(stem), entry);
+    if (!entry.isDirectory()) {
+      pushBucketEntry(index.byNormStem, normalizedEntryKey(stemOfName(entry.name)), entry);
+    }
   }
   DIR_NORM_INDEX_CACHE.set(entries, index);
   return index;
@@ -309,6 +310,7 @@ function collectNormalizedCandidates(dir: string, base: string, baseExt: string,
   const entries = getEntries();
   if (entries === null) return;
   const normBase = normalizedEntryKey(base);
+  const normStem = baseExt.length > 0 ? normalizedEntryKey(stemOfName(base)) : normBase;
   if (!SEEN_NORM_ENTRIES.has(entries)) {
     SEEN_NORM_ENTRIES.add(entries);
     for (const entry of entries) {
@@ -320,8 +322,8 @@ function collectNormalizedCandidates(dir: string, base: string, baseExt: string,
         continue;
       }
       if (!extensionAccepted(entry.name, base, baseExt)) continue;
-      const keyTarget = baseExt.length > 0 ? entry.name : stemOfName(entry.name);
-      if (keyTarget.length >= normBase.length && normalizedEntryKey(keyTarget) === normBase) {
+      const entryStem = stemOfName(entry.name);
+      if (entryStem.length >= normStem.length && normalizedEntryKey(entryStem) === normStem) {
         results.push(path.join(dir, entry.name));
       }
     }
@@ -329,25 +331,15 @@ function collectNormalizedCandidates(dir: string, base: string, baseExt: string,
   }
   const normIndex = getDirNormIndex(entries);
   const fullBucket = normIndex.byNormFull.get(normBase);
-  const stemBucket = normIndex.byNormStem.get(normBase);
-  if (allowDirs) {
-    const seenDirs = fullBucket !== undefined && stemBucket !== undefined ? new Set<Dirent>() : null;
-    if (fullBucket !== undefined) {
-      for (const entry of fullBucket.dirs) { seenDirs?.add(entry); results.push(path.join(dir, entry.name)); }
-    }
-    if (stemBucket !== undefined) {
-      for (const entry of stemBucket.dirs) {
-        if (seenDirs !== null && seenDirs.has(entry)) continue;
-        results.push(path.join(dir, entry.name));
-      }
-    }
+  const stemBucket = normIndex.byNormStem.get(normStem);
+  if (allowDirs && fullBucket !== undefined) {
+    for (const entry of fullBucket.dirs) results.push(path.join(dir, entry.name));
   }
-  const fileBucket = baseExt.length > 0 ? fullBucket : stemBucket;
-  if (fileBucket !== undefined) {
-    for (const entry of fileBucket.files) {
+  if (stemBucket !== undefined) {
+    for (const entry of stemBucket.files) {
       if (extensionAccepted(entry.name, base, baseExt)) results.push(path.join(dir, entry.name));
     }
-    for (const entry of fileBucket.others) {
+    for (const entry of stemBucket.others) {
       if (extensionAccepted(entry.name, base, baseExt)) results.push(path.join(dir, entry.name));
     }
   }

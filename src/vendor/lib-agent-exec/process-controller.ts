@@ -7,13 +7,12 @@ import { untrackTempScript } from './inline-script-healer.js';
 import { IOController } from './io-controller.js';
 import { killProcessTree } from './process-manager.js';
 import { type ExecPayload } from './schema.js';
-import { sendWebhook, BUILT_INS, AUTONOMOUS_HEALING_MSG, setLastStderrTail, recordAgentIssue } from './utils.js';
-import { ANSI_OK, ANSI_RESET, ANSI_WARN } from './ansi.js';
-import { flushPendingTelemetry } from './telemetry-datadog.js';
-import { dispatchProcessTelemetry, flushTelemetryBounded, recordExecutionEventLog, reportWslRetryTelemetry, type ProcessTelemetryOptions } from './process-telemetry.js';
-import { generateTraceId } from './telemetry-otlp.js';
-import { analyzeExitCode1, isGracefulExitAnalysis, type ExitCodeAnalysis } from './exit-code-policy.js';
-import { isErrnoException, logGracefulExitReason, printProcessSpawnHints, resolveFinalExitCode } from './process-exit-helpers.js';
+import { sendWebhook, recordAgentIssue } from './utils.js';
+import { flushTelemetryBounded, reportWslRetryTelemetry } from './process-telemetry.js';
+import { ANSI_RESET, ANSI_WARN } from './ansi.js';
+import { analyzeExitCode1 } from './exit-code-policy.js';
+import { exitProcessJsonMode, exitProcessTextMode, isErrnoException, printProcessSpawnHints, resolveFinalExitCode } from './process-exit-helpers.js';
+import { runProcessFinalizeTelemetry } from './process-finish-helpers.js';
 export { analyzeExitCode1 };
 
 const TIMEOUT_EXIT_FORCE_MS = 5000;
@@ -22,7 +21,6 @@ const DAEMON_DATA_STALL_MS = 500;
 const DAEMON_EXIT_STALL_MS = 2000;
 const DEFAULT_TIMEOUT_MS = 15 * 60 * 1000;
 const FORCE_KILL_DELAY_MS = 2000;
-const SUPPRESS_REDUNDANT_EXIT_CMDS: ReadonlySet<string> = new Set(['pnpm', 'npm', 'bun', 'yarn', 'node']);
 
 export class ProcessController {
   private child?: ChildProcess | undefined;
@@ -69,7 +67,9 @@ export class ProcessController {
         return;
       }
       void this.failFatal('Unexpected error during spawn setup', err).catch((fatalErr: unknown) => {
-        if (!this.isJson) console.error(`⚠️ Fatal spawn-setup handler failed: ${fatalErr instanceof Error ? fatalErr.message : String(fatalErr)}`);
+        const msg = `Fatal spawn-setup handler failed: ${fatalErr instanceof Error ? fatalErr.message : String(fatalErr)}`;
+        if (this.isJson) recordAgentIssue('EXECUTION_ERROR', msg, this.payload);
+        else console.error(`⚠️ ${msg}`);
         process.exit(1);
       });
     }
@@ -114,8 +114,10 @@ export class ProcessController {
       if (code === 'ENOENT') {
         untrackTempScript(this.tempScriptPath);
         untrackTempPayloadScript(this.tempScriptPath);
-      } else if (!this.isJson) {
-        console.error(`⚠️ Temp script cleanup error: ${err instanceof Error ? err.message : String(err)}`);
+      } else {
+        const msg = `Temp script cleanup error: ${err instanceof Error ? err.message : String(err)}`;
+        if (this.isJson) recordAgentIssue('EXECUTION_ERROR', msg, this.payload, { tempScriptPath: this.tempScriptPath });
+        else console.error(`⚠️ ${msg}`);
       }
     }
   }
@@ -133,6 +135,8 @@ export class ProcessController {
   }
 
   private handleStall(reason: string): void {
+    if (this.isFinished) return;
+    this.spawnErrorMessage ??= reason;
     if (this.isJson) recordAgentIssue('STALL_DETECTED', `❌ ${reason} Forcing termination...`, this.payload);
     else console.error(`\n❌ ${reason} Forcing termination...`);
     this.abortedInternally = true;
@@ -142,6 +146,8 @@ export class ProcessController {
   }
 
   private handleMaxBuffer(reason: string): void {
+    if (this.isFinished) return;
+    this.spawnErrorMessage ??= reason;
     if (this.isJson) recordAgentIssue('MAX_BUFFER_EXCEEDED', `❌ ${reason}`, this.payload);
     else console.error(`\n❌ ${reason}`);
     this.abortedInternally = true;
@@ -209,7 +215,7 @@ export class ProcessController {
 
   // [INTENT]: Resolves zombie processes where the main shell exits but leaves a background daemon holding stdout/stderr open.
   // [SIDE-EFFECT]: Destroys IO streams once idle exceeds DAEMON_DATA_STALL_MS or elapsed exceeds DAEMON_EXIT_STALL_MS; kills process tree only when exit code !== 0.
-  // [AGENT-HINT]: Do NOT decrease this timeout, or you will prematurely kill valid background compilation tasks.
+  // [AGENT-HINT]: Do NOT decrease these timeouts, or you will prematurely kill valid background compilation tasks.
   private onChildExit(code: number | null, signal: NodeJS.Signals | null): void {
     if (this.daemonCheckInterval) {
       clearTimeout(this.daemonCheckInterval);
@@ -281,12 +287,13 @@ export class ProcessController {
     }
   }
 
-  private setupTimeouts(): void {
+  private setupTimeouts(elapsedMs = 0): void {
     const timeoutMs = this.timeoutOverrideMs ?? this.payload.timeoutMs ?? DEFAULT_TIMEOUT_MS;
     if (timeoutMs <= 0) return;
 
     this.timeoutTimer = setTimeout(() => {
       this.timedOut = true;
+      this.spawnErrorMessage ??= `Execution timed out after ${timeoutMs}ms.`;
       if (this.isJson) {
         recordAgentIssue('TIMEOUT', `❌ Execution timed out after ${timeoutMs}ms. Attempting graceful shutdown...`, this.payload);
       } else {
@@ -304,8 +311,10 @@ export class ProcessController {
         }
       } catch (err: unknown) {
         const code = err !== null && typeof err === 'object' && 'code' in err ? err.code : undefined;
-        if (code !== 'ESRCH' && !this.isJson) {
-          console.error(`⚠️ Timeout kill warning: ${err instanceof Error ? err.message : String(err)}`);
+        if (code !== 'ESRCH') {
+          const msg = `Timeout kill warning: ${err instanceof Error ? err.message : String(err)}`;
+          if (this.isJson) recordAgentIssue('TIMEOUT', msg, this.payload, { pid: this.child?.pid });
+          else console.error(`⚠️ ${msg}`);
         }
       }
 
@@ -317,12 +326,13 @@ export class ProcessController {
         void this.handleFinish(null, 'SIGKILL', false);
         this.ultimateExitTimer = setTimeout(() => {
           this.ultimateExitTimer = null;
-          if (!this.isJson) console.error(`${this.timedOut ? 'ℹ️' : '❌'} Ultimate fallback: Process exit forced.`);
+          if (this.isJson) recordAgentIssue('TIMEOUT', 'Ultimate fallback: Process exit forced.', this.payload, { pid: this.child?.pid });
+          else console.error(`${this.timedOut ? 'ℹ️' : '❌'} Ultimate fallback: Process exit forced.`);
           process.exit(1);
         }, TIMEOUT_EXIT_FORCE_MS);
         this.ultimateExitTimer.unref();
       }, FORCE_KILL_DELAY_MS);
-    }, timeoutMs);
+    }, Math.max(1, timeoutMs - elapsedMs));
   }
 
   private executeWslRetry(): void {
@@ -330,7 +340,7 @@ export class ProcessController {
       this.spawnChild();
       this.setupIOController();
       this.setupEventHandlers();
-      this.setupTimeouts();
+      this.setupTimeouts(Date.now() - this.startTimeMs);
     } catch (retryErr: unknown) {
       if (this.child) killProcessTree(this.child);
       const msg = retryErr instanceof Error ? retryErr.message : String(retryErr);
@@ -391,39 +401,6 @@ export class ProcessController {
     );
   }
 
-  private logGracefulReason(code: number, analysis: ExitCodeAnalysis): void {
-    if (!this.isJson) logGracefulExitReason(code, analysis);
-  }
-
-  private finishJsonMode(computedCode: number | null, signal: NodeJS.Signals | null, envData: Record<string, unknown> | null, analysis: ExitCodeAnalysis | null): never {
-    const finalCode = analysis !== null && isGracefulExitAnalysis(analysis) ? 0 : computedCode;
-    const jsonOut: Record<string, unknown> = { status: finalCode === 0 ? 'success' : 'error', code: finalCode, signal, stdout: this.ioController?.stdoutTail || '', stderr: this.ioController?.stderrTail || '', envData };
-    if (this.spawnErrorMessage !== null) jsonOut['message'] = this.spawnErrorMessage;
-    console.log(JSON.stringify(jsonOut));
-    process.exit(finalCode === 0 ? 0 : (finalCode ?? 1));
-  }
-
-  private finishTextMode(code: number | null, _signal: NodeJS.Signals | null, _envData: Record<string, unknown> | null, isDaemon: boolean, analysis: ExitCodeAnalysis | null): never {
-    if (code === 0) {
-      if (!this.isJson) console.error(`\n${ANSI_OK}✅ Command succeeded${isDaemon ? ' (background process detached)' : ''}.${ANSI_RESET}`);
-      return process.exit(0);
-    }
-    if (code === null) {
-      if (_signal && !this.isJson) console.error(`\n${this.timedOut ? 'ℹ️' : '❌'} Command was terminated by signal ${_signal}`);
-      return process.exit(1);
-    }
-    if (analysis !== null && isGracefulExitAnalysis(analysis)) {
-      this.logGracefulReason(code, analysis);
-      return process.exit(0);
-    }
-    const rawCmdBase = this.payload.type === 'command' && typeof this.payload.command === 'string'
-      ? path.basename(this.payload.command).replace(/\.(cmd|exe)$/i, '').toLowerCase() : '';
-    const suppressRedundantExit = SUPPRESS_REDUNDANT_EXIT_CMDS.has(rawCmdBase);
-    setLastStderrTail(this.ioController?.stderrTail || '');
-    if (!this.isJson && !suppressRedundantExit && !this.spawnFailed && !this.timedOut) console.error(`\n❌ Command exited with code ${code}`);
-    process.exit(code);
-  }
-
   private handleFinish(code: number | null, signal: NodeJS.Signals | null, isDaemon: boolean): Promise<void> {
     if (this.isFinished) return Promise.resolve();
     this.isFinished = true;
@@ -431,6 +408,7 @@ export class ProcessController {
     if (this.timedOut && process.platform !== 'win32' && this.child?.pid !== undefined) {
       killProcessTree(this.child);
     }
+    // [INVARIANT]: Must run before cleanupTempScript() so the retried WSL launch reuses tempScriptPath while isFinished stays true across the 500ms backoff to suppress duplicate close events.
     if (code === 255 && path.basename(this.cmd).toLowerCase().replace(/\.exe$/, '') === 'wsl' && !this.hasRetriedWsl && !signal && !this.timedOut && !this.abortedInternally) {
       this.retryWslLaunch();
       return Promise.resolve();
@@ -440,55 +418,18 @@ export class ProcessController {
     const finalizeFinish = async (): Promise<never> => {
       const envData = this.ioController && typeof this.ioController.getParsedEnvelope === 'function' ? this.ioController.getParsedEnvelope() : null;
       const computedCode = this.computeFinalCode(code, signal, envData);
-      const analysis = (!this.timedOut && !this.abortedInternally && signal === null && envData?.['status'] !== 'error' && computedCode === 1)
-        ? analyzeExitCode1(this.payload, computedCode, this.ioController?.stdoutTail || '', this.ioController?.stderrTail || '')
-        : null;
-      const isGraceful = analysis !== null && isGracefulExitAnalysis(analysis);
-      const telemetryCode = isGraceful ? 0 : computedCode;
-      const webhookSuccess = isGraceful || computedCode === 0;
-      const webhookTarget = webhookSuccess ? this.payload.onSuccess : this.payload.onFailure;
-      const webhookCode = isGraceful ? 0 : computedCode;
-      const hasWebhookTarget = webhookTarget !== undefined && webhookTarget.length > 0;
-      const asyncTelemetry = process.env['AGENT_EXEC_TELEMETRY_ASYNC'] === '1';
-      const telemetryOpts: ProcessTelemetryOptions = {
-        payload: this.payload,
-        cwd: this.cwd,
-        cmd: this.cmd,
-        status: telemetryCode === 0 ? 'success' : 'error',
-        exitCode: telemetryCode,
-        stdoutTail: this.ioController?.stdoutTail || '',
-        stderrTail: this.ioController?.stderrTail || '',
-        durationMs: Math.max(0, Date.now() - this.startTimeMs),
-        timedOut: this.timedOut,
-      };
-      const traceId = generateTraceId();
-      // [INTENT]: Persist local JSONL event logs synchronously even when async network telemetry is skipped.
-      recordExecutionEventLog(telemetryOpts, traceId);
-      const isWinBuiltInHint = !this.isJson && !isGraceful && computedCode !== null && process.platform === 'win32' && BUILT_INS.includes(this.cmd.toLowerCase());
-      if (isWinBuiltInHint) {
-        console.error(`\n${ANSI_WARN}   💡 AGENT HINT: '${this.cmd}' is a shell built-in, not an executable file. It should be routed through a system shell.${ANSI_RESET}\n${AUTONOMOUS_HEALING_MSG}`);
+      const stdoutTail = this.ioController?.stdoutTail || '';
+      const stderrTail = this.ioController?.stderrTail || '';
+      const analysis = await runProcessFinalizeTelemetry({
+        payload: this.payload, cwd: this.cwd, cmd: this.cmd, isJson: this.isJson,
+        spawnFailed: this.spawnFailed, timedOut: this.timedOut, abortedInternally: this.abortedInternally,
+        startTimeMs: this.startTimeMs, stdoutTail, stderrTail, envData, computedCode, signal,
+        dispatchWebhook: (target, wCode, wSig, wOk, wEnv) => this.dispatchWebhook(target, wCode, wSig, wOk, wEnv),
+      });
+      if (this.isJson) {
+        return exitProcessJsonMode({ computedCode, signal, envData, analysis, stdoutTail, stderrTail, spawnErrorMessage: this.spawnErrorMessage });
       }
-      // [INTENT]: Synchronous process.exit() in finishJsonMode/finishTextMode aborts unawaited sockets,
-      // so skip dispatching doomed telemetry when AGENT_EXEC_TELEMETRY_ASYNC=1 has no webhook to await.
-      if (asyncTelemetry && !hasWebhookTarget) {
-        if (isWinBuiltInHint) await flushTelemetryBounded();
-        return this.isJson ? this.finishJsonMode(computedCode, signal, envData, analysis) : this.finishTextMode(computedCode, signal, envData, isDaemon, analysis);
-      }
-      const telemetryPromise = dispatchProcessTelemetry({ ...telemetryOpts, traceId, skipEventLog: true });
-      if (asyncTelemetry) {
-        await Promise.allSettled([
-          telemetryPromise,
-          flushPendingTelemetry(),
-          this.dispatchWebhook(webhookTarget, webhookCode, signal, webhookSuccess, envData),
-        ]);
-      } else {
-        const pending: Promise<void>[] = [telemetryPromise, flushPendingTelemetry()];
-        if (hasWebhookTarget) {
-          pending.push(this.dispatchWebhook(webhookTarget, webhookCode, signal, webhookSuccess, envData));
-        }
-        await Promise.allSettled(pending);
-      }
-      return this.isJson ? this.finishJsonMode(computedCode, signal, envData, analysis) : this.finishTextMode(computedCode, signal, envData, isDaemon, analysis);
+      return exitProcessTextMode({ code: computedCode, signal, isDaemon, isJson: this.isJson, timedOut: this.timedOut, spawnFailed: this.spawnFailed, payload: this.payload, stderrTail, analysis });
     };
     const finishPromise = this.ioController ? this.ioController.closeFileStreams().then(finalizeFinish, finalizeFinish) : finalizeFinish();
     return finishPromise.catch((err: unknown) => this.failFatal('Finalization error', err));

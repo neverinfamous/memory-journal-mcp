@@ -1,6 +1,7 @@
 // @ts-nocheck
 import { AUTONOMOUS_HEALING_MSG } from '../utils.js';
 import { ANSI_RESET, ANSI_WARN } from '../ansi.js';
+import { exitBlockedInterceptor } from './utils.js';
 export { normalizeGhJsonAndJqArgs } from './cloud-cli-gh-json.js';
 
 export const GH_VALUE_FLAGS: ReadonlySet<string> = new Set([
@@ -36,8 +37,8 @@ function stepGhShortCluster(
     if (!isAlphaCharCode(code)) return null;
     const flag = `-${arg.charAt(j)}`;
     onFlag(flag);
-    const isGistFile = posArgs[0] === 'gist' && posArgs[1] === 'create' && flag === '-f';
-    if ((GH_VALUE_FLAGS.has(flag) || isGistFile || isGhHomepageShortFlag(flag, posArgs)) && !isGhBooleanOverlap(flag, posArgs)) {
+    const isSubcmdFile = isGhSubcmdValueShortFlag(flag, posArgs);
+    if ((GH_VALUE_FLAGS.has(flag) || isSubcmdFile || isGhHomepageShortFlag(flag, posArgs)) && !isGhBooleanOverlap(flag, posArgs)) {
       return j === arg.length - 1;
     }
   }
@@ -50,24 +51,30 @@ export function scanGhShortCluster(
   arg: string,
   posArgs: readonly string[],
   collectFlags: boolean,
-): { flags: string[]; consumesNext: boolean } | null {
+): { flags: readonly string[]; consumesNext: boolean } | null {
   if (!arg.startsWith('-') || arg.startsWith('--') || arg.length < 3) return null;
-  const flags: string[] = collectFlags ? [] : EMPTY_GH_FLAGS;
+  const flags: string[] | null = collectFlags ? [] : null;
   const consumesNext = stepGhShortCluster(
     arg, posArgs,
-    collectFlags ? (f): void => { flags.push(f); } : NOOP_FLAG_CB,
-    collectFlags ? (): void => { flags.pop(); } : undefined,
+    flags !== null ? (f): void => { flags.push(f); } : NOOP_FLAG_CB,
+    flags !== null ? (): void => { flags.pop(); } : undefined,
   );
-  return consumesNext === null ? null : { flags, consumesNext };
+  return consumesNext === null ? null : { flags: flags ?? EMPTY_GH_FLAGS, consumesNext };
 }
 
-const EMPTY_GH_FLAGS: string[] = [];
+const EMPTY_GH_FLAGS: readonly string[] = Object.freeze([]);
 
 export function unpackGhShortCluster(
   arg: string,
   posArgs: readonly string[],
-): { flags: string[]; consumesNext: boolean } | null {
+): { flags: readonly string[]; consumesNext: boolean } | null {
   return scanGhShortCluster(arg, posArgs, true);
+}
+
+export function isGhSubcmdValueShortFlag(flag: string, posArgs: readonly string[]): boolean {
+  if (flag !== '-f') return false;
+  return (posArgs[0] === 'gist' && posArgs[1] === 'create')
+    || ((posArgs[0] === 'secret' || posArgs[0] === 'variable') && posArgs[1] === 'set');
 }
 
 export function isGhHomepageShortFlag(flag: string, posArgs: readonly string[]): boolean {
@@ -88,6 +95,7 @@ export function isGhBooleanOverlap(arg: string, pos: readonly string[]): boolean
 
 export function collectCliSubcommands(args: readonly string[], valueFlags: ReadonlySet<string>): string[] {
   const pos: string[] = [];
+  // [INVARIANT]: Uses reference identity against GH_VALUE_FLAGS; callers must pass the exported set (not a copy) for gh short-cluster/gist/secret/variable/repo/bool-overlap handling.
   const isGhContext = valueFlags === GH_VALUE_FLAGS;
   for (let i = 0; i < args.length; i++) {
     const arg = args[i];
@@ -105,10 +113,10 @@ export function collectCliSubcommands(args: readonly string[], valueFlags: Reado
       if (cluster.consumesNext && i + 1 < args.length) i++;
       continue;
     }
-    const isGistFile = isGhContext && pos[0] === 'gist' && pos[1] === 'create' && arg === '-f';
+    const isSubcmdFile = isGhContext && isGhSubcmdValueShortFlag(arg, pos);
     const isRepoHome = isGhContext && isGhHomepageShortFlag(arg, pos);
     const isBoolOverlap = isGhContext && isGhBooleanOverlap(arg, pos);
-    if (!isBoolOverlap && (valueFlags.has(arg) || isGistFile || isRepoHome) && i + 1 < args.length && !(args[i + 1] ?? '').startsWith('-')) {
+    if (!isBoolOverlap && (valueFlags.has(arg) || isSubcmdFile || isRepoHome) && i + 1 < args.length && (isGhContext || !(args[i + 1] ?? '').startsWith('-'))) {
       i++;
     }
   }
@@ -128,8 +136,8 @@ function matchGhFlagToken(a: string, targets: ReadonlySet<string>, matchPrefix: 
 }
 
 function stepGhSubcmdOperand(a: string, posArgs: readonly string[]): boolean {
-  const isGistFile = posArgs[0] === 'gist' && posArgs[1] === 'create' && a === '-f';
-  return (GH_VALUE_FLAGS.has(a) || isGistFile || isGhHomepageShortFlag(a, posArgs)) && !isGhBooleanOverlap(a, posArgs);
+  const isSubcmdFile = isGhSubcmdValueShortFlag(a, posArgs);
+  return (GH_VALUE_FLAGS.has(a) || isSubcmdFile || isGhHomepageShortFlag(a, posArgs)) && !isGhBooleanOverlap(a, posArgs);
 }
 
 function hasGhSubcmdFlag(args: readonly string[], targets: ReadonlySet<string>, matchPrefix: boolean | 'truthy-bool' = false, posArgs: readonly string[] = []): boolean {
@@ -146,7 +154,7 @@ function hasGhSubcmdFlag(args: readonly string[], targets: ReadonlySet<string>, 
         () => { if (matchPrefix === 'truthy-bool') lastHit = false; },
       )
       : null;
-    if (beforeLast || lastHit) return true;
+    if (clusterNext !== null && (beforeLast || lastHit)) return true;
     if (clusterNext === true || (clusterNext === null && stepGhSubcmdOperand(a, posArgs))) i++;
   }
   return false;
@@ -163,21 +171,25 @@ function scanGhCreateFlags(args: readonly string[], posArgs: readonly string[], 
     if (matchGhFlagToken(a, GH_TITLE_FLAG_SET, true)) title = true;
     if (matchGhFlagToken(a, GH_BODY_FLAG_SET, true)) body = true;
     if (editor) break;
-    let edBefore = false, edLast = false, fillBefore = false, fillLast = false;
+    let edBefore = false, edLast = false, fillBefore = false, fillLast = false, cTitle = false, cBody = false;
     const clusterNext = !a.startsWith('--') && a.length >= 3
       ? stepGhShortCluster(
         a, posArgs,
         (flag) => {
           if (edLast) edBefore = true; edLast = GH_EDITOR_FLAGS.has(flag);
           if (checkFill) { if (fillLast) fillBefore = true; fillLast = GH_FILL_FLAGS.has(flag); }
-          if (GH_TITLE_FLAG_SET.has(flag)) title = true;
-          if (GH_BODY_FLAG_SET.has(flag)) body = true;
+          if (GH_TITLE_FLAG_SET.has(flag)) cTitle = true;
+          if (GH_BODY_FLAG_SET.has(flag)) cBody = true;
         },
         () => { edLast = false; fillLast = false; },
       )
       : null;
-    if (edBefore || edLast) { editor = true; break; }
-    if (checkFill && (fillBefore || fillLast)) fill = true;
+    if (clusterNext !== null) {
+      if (cTitle) title = true;
+      if (cBody) body = true;
+      if (edBefore || edLast) { editor = true; break; }
+      if (checkFill && (fillBefore || fillLast)) fill = true;
+    }
     if (clusterNext === true || (clusterNext === null && stepGhSubcmdOperand(a, posArgs))) i++;
   }
   return { editor, fill, title, body };
@@ -196,7 +208,7 @@ function pushGhFlagsBeforeDash(args: string[], ...flags: string[]): void {
 
 function exitBlockedGh(hint: string): never {
   console.error(`\n${ANSI_WARN}   💡 AGENT HINT: ${hint}${ANSI_RESET}\n${AUTONOMOUS_HEALING_MSG}`);
-  process.exit(1);
+  exitBlockedInterceptor(1);
 }
 
 const GH_EDITOR_FLAGS: ReadonlySet<string> = new Set(['-e', '--editor']);
@@ -215,9 +227,10 @@ const GH_SECRET_VALUE_FLAG_SET: ReadonlySet<string> = new Set(['--body', '-b', '
 const GH_LOG_FLAGS: ReadonlySet<string> = new Set(['--log']);
 const GH_JSON_SET_FLAGS: ReadonlySet<string> = new Set(['--json']);
 const GH_RUN_VIEW_BYPASS_FLAGS: ReadonlySet<string> = new Set(['--log-failed', '--exit-status', '-v', '--verbose']);
-const GH_ISSUE_EDIT_FLAG_LIST = ['--title', '-t', '--body', '-b', '--body-file', '-F', '--add-assignee', '--remove-assignee', '--add-label', '--remove-label', '--add-project', '--remove-project', '--milestone', '-m', '--remove-milestone'] as const;
+const GH_ISSUE_EDIT_FLAG_LIST = ['--title', '-t', '--body', '-b', '--body-file', '-F', '--add-assignee', '--remove-assignee', '--add-label', '--remove-label', '--add-project', '--remove-project', '--milestone', '-m'] as const;
 const GH_ISSUE_EDIT_FLAG_SET: ReadonlySet<string> = new Set(GH_ISSUE_EDIT_FLAG_LIST);
 const GH_PR_EDIT_FLAG_SET: ReadonlySet<string> = new Set([...GH_ISSUE_EDIT_FLAG_LIST, '--add-reviewer', '--remove-reviewer', '--base', '-B']);
+const GH_REMOVE_MILESTONE_FLAGS: ReadonlySet<string> = new Set(['--remove-milestone']);
 const GH_DOWNLOAD_FLAG_SET: ReadonlySet<string> = new Set(['-n', '--name', '-p', '--pattern']);
 const GH_RERUN_JOB_FLAG_SET: ReadonlySet<string> = new Set(['-j', '--job']);
 const GH_NAME_FLAGS: ReadonlySet<string> = new Set(['--name']);
@@ -247,7 +260,7 @@ function handleGhPrAndRepoCreateGuards(
     return true;
   }
   if (subCmd1 === 'repo' && subCmd2 === 'create') {
-    if (!hasGhSubcmdFlag(preArgs, GH_VISIBILITY_FLAGS, 'truthy-bool', posArgs)) exitBlockedGh(`'gh repo create' is interactive without visibility flags (--public/--private). Blocking execution.`);
+    if (!hasGhSubcmdFlag(preArgs, GH_VISIBILITY_FLAGS, 'truthy-bool', posArgs)) exitBlockedGh(`'gh repo create' is interactive without visibility flags (--public/--private/--internal). Blocking execution.`);
     return true;
   }
   if (subCmd1 === 'pr' && subCmd2 === 'review') {
@@ -298,7 +311,7 @@ function handleGhEditAndRunGuards(
   if (subCmd1 === 'run' && subCmd2 === 'view') {
     if (hasGhSubcmdFlag(preArgs, GH_LOG_FLAGS, 'truthy-bool', posArgs)) {
       console.error(`\n${ANSI_WARN}   💡 AGENT HINT: If the job is still in progress, 'gh run view --log' will fail with code 1. Do NOT poll in a tight loop. Instead, use your 'schedule' tool to set a 60-second timer to wait asynchronously.\n${ANSI_RESET}`);
-      process.exit(1);
+      exitBlockedInterceptor(1);
     }
     if (!(preSawJson ?? hasFlagWithPrefix(GH_JSON_SET_FLAGS)) && !hasGhSubcmdFlag(preArgs, GH_RUN_VIEW_BYPASS_FLAGS, 'truthy-bool', posArgs)) {
       pushGhFlagsBeforeDash(args, '--json', 'databaseId,name,status,conclusion,url');
@@ -309,11 +322,11 @@ function handleGhEditAndRunGuards(
   }
   if (subCmd1 === 'run' && subCmd2 === 'watch') exitBlockedGh(`'gh run watch' is interactive/runs indefinitely. Blocking execution.`);
   if (subCmd1 === 'issue' && subCmd2 === 'edit') {
-    if (!hasFlagWithPrefix(GH_ISSUE_EDIT_FLAG_SET)) exitBlockedGh(`'gh issue edit' is interactive without modification flags. Blocking execution.`);
+    if (!hasFlagWithPrefix(GH_ISSUE_EDIT_FLAG_SET) && !hasGhSubcmdFlag(preArgs, GH_REMOVE_MILESTONE_FLAGS, 'truthy-bool', posArgs)) exitBlockedGh(`'gh issue edit' is interactive without modification flags. Blocking execution.`);
     return true;
   }
   if (subCmd1 === 'pr' && subCmd2 === 'edit') {
-    if (!hasFlagWithPrefix(GH_PR_EDIT_FLAG_SET)) exitBlockedGh(`'gh pr edit' is interactive without modification flags. Blocking execution.`);
+    if (!hasFlagWithPrefix(GH_PR_EDIT_FLAG_SET) && !hasGhSubcmdFlag(preArgs, GH_REMOVE_MILESTONE_FLAGS, 'truthy-bool', posArgs)) exitBlockedGh(`'gh pr edit' is interactive without modification flags. Blocking execution.`);
     return true;
   }
   if (subCmd1 === 'run' && (subCmd2 === 'rerun' || subCmd2 === 'download')) {
@@ -333,6 +346,9 @@ function handleGhEditAndRunGuards(
   return false;
 }
 
+const GH_COMMENTS_FLAGS: ReadonlySet<string> = new Set(['-c', '--comments']);
+const GH_CONFLICT_STATUS_FLAGS: ReadonlySet<string> = new Set(['-c', '--conflict-status']);
+
 function handleGhReadJsonGuards(subCmd1: string | undefined, subCmd2: string | undefined, args: string[], preArgs: readonly string[], posArgs: readonly string[], onSync?: () => void, preSawJson?: boolean): void {
   if (subCmd1 === 'pr' && subCmd2 === 'checkout' && posArgs.length <= 2) exitBlockedGh(`'gh pr checkout' without a PR number opens an interactive picker. Blocking execution.`);
   if (subCmd1 === 'browse') exitBlockedGh(`'gh browse' opens a browser window which is not available in headless mode. Blocking execution.`);
@@ -343,6 +359,8 @@ function handleGhReadJsonGuards(subCmd1: string | undefined, subCmd2: string | u
   const hasJsonFlag = preSawJson ?? hasGhSubcmdFlag(preArgs, GH_JSON_SET_FLAGS, true, posArgs);
   if (subCmd1 !== undefined && subCmd2 !== undefined && GH_JSON_READ_SUBCMDS.has(subCmd1) && GH_JSON_READ_ACTIONS.has(subCmd2)) {
     if (hasJsonFlag) return;
+    if ((subCmd1 === 'pr' || subCmd1 === 'issue') && subCmd2 === 'view' && hasGhSubcmdFlag(preArgs, GH_COMMENTS_FLAGS, 'truthy-bool', posArgs)) return;
+    if (subCmd1 === 'pr' && subCmd2 === 'status' && hasGhSubcmdFlag(preArgs, GH_CONFLICT_STATUS_FLAGS, 'truthy-bool', posArgs)) return;
     let jsonFields = 'url';
     if (subCmd1 === 'pr' || subCmd1 === 'issue') jsonFields = 'number,title,state,url';
     else if (subCmd1 === 'repo') jsonFields = 'name,owner,url';
@@ -358,6 +376,7 @@ function handleGhReadJsonGuards(subCmd1: string | undefined, subCmd2: string | u
   }
 }
 
+// [SIDE-EFFECT]: Injects `--json` in place, calls `onSync`, and fails closed via `exitBlockedInterceptor(1)` on interactive subcommands.
 export function handleGhCommandGuards(args: string[], posArgs: string[], stdin: string | undefined, onSync?: () => void, preSawJson?: boolean, preDdIdx?: number): void {
   const [subCmd1, subCmd2] = posArgs;
   const preArgs = preDdIdx !== undefined ? (preDdIdx === -1 ? args : args.slice(0, preDdIdx)) : preDashArgs(args);

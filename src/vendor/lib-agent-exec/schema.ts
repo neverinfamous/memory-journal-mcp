@@ -1,4 +1,6 @@
 // @ts-nocheck
+// [INTENT]: Defines PayloadSchema, agentExecCliArgsSchema, and JsonEnvelopeSchema for CLI and JSON payload input.
+// [BOUNDARY]: Serves as the untrusted-input Zod validation and autonomous-healing boundary.
 import { z } from 'zod';
 import { hasUnsafeControlChars } from './path-safety.js';
 import { ANSI_RESET, ANSI_WARN } from './ansi.js';
@@ -10,6 +12,7 @@ import {
   TARGET_WINDOWS_ALIASES,
   TARGET_WSL2_ALIASES,
   envRecordSchema,
+  hasUnsafeStringChars,
   isUnknownArray,
   lenientBoolean,
   noNullString,
@@ -31,8 +34,15 @@ const basePayloadSchema = z.object({
   cwd: safePathString.refine(val => val.trim().length > 0, "cwd must not be empty").optional(),
   env: envRecordSchema.optional(),
   integrationContext: z.unknown()
-    .refine((raw): raw is Record<string, unknown> => typeof raw === 'object' && raw !== null && !Array.isArray(raw), 'integrationContext must be an object')
-    .refine((raw) => !Object.keys(raw).some(k => FORBIDDEN_ENV_KEYS.has(k)), 'integrationContext must not contain a reserved prototype property')
+    .superRefine((raw, ctx) => {
+      if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) {
+        ctx.addIssue({ code: 'custom', message: 'integrationContext must be an object' });
+        return;
+      }
+      if (Object.keys(raw).some(k => FORBIDDEN_ENV_KEYS.has(k))) {
+        ctx.addIssue({ code: 'custom', message: 'integrationContext must not contain a reserved prototype property' });
+      }
+    })
     .pipe(z.record(z.string(), z.unknown()))
     .refine(val => !hasUnsafeControlChars(val), 'integrationContext values must not contain null bytes, CR, BOM, or exceed size limits')
     .optional(),
@@ -51,6 +61,7 @@ const basePayloadSchema = z.object({
   onFailure: z.union([safeString.max(2048), webhookUrlArraySchema]).optional(),
   webhookHeaders: webhookHeaderRecordSchema.optional(),
   webhookPayloadTemplate: z.unknown().transform((val, ctx) => {
+    // [INVARIANT]: String templates intentionally bypass hasUnsafeControlChars (allowing CRLF/BOM); NUL and size bounds are enforced by the downstream noNullString pipe.
     if (typeof val === 'string') return val;
     if (hasUnsafeControlChars(val)) {
       ctx.addIssue({ code: 'custom', message: 'webhookPayloadTemplate exceeds size/depth limits or contains unsafe keys/control chars' });
@@ -76,7 +87,7 @@ const basePayloadSchema = z.object({
 const rawPayloadUnion = z.discriminatedUnion("type", [
   basePayloadSchema.extend({
     type: z.literal("command"),
-    command: safeString
+    command: safeString.max(1_048_576, "command exceeds maximum allowed length of 1MB")
       .refine(val => val.trim().length > 0, "command must not be empty")
       .refine(val => !/^[/\\]{2}/.test(val.trim()), "command must not use UNC or Win32 device prefixes"),
   }),
@@ -165,18 +176,19 @@ function tryTranslateSearchPayload(obj: Record<string, unknown>, keys: readonly 
     rgArgs.push('--', patternVal, pathVal);
     obj['type'] = 'command';
     obj['command'] = 'rg';
-    obj['target'] = 'wsl2';
+    if (!Object.hasOwn(obj, 'target') || obj['target'] === undefined) obj['target'] = 'wsl2';
     obj['args'] = rgArgs;
     emitOrBufferHealingLog(`\n${ANSI_WARN}   💡 AGENT HINT: Search parameters passed directly as JSON payload.${ANSI_RESET}`, bufferLog);
     emitOrBufferHealingLog(`${ANSI_WARN}   🛠️ AUTONOMOUS HEALING: Auto-translating search payload to ripgrep (rg) command... (Frictionless Recovery)${ANSI_RESET}`, bufferLog);
-  }
-  if (hasSearchCleanupKey) {
-    for (const k of keys) {
-      if (SEARCH_KEY_CLEAN_SET.has(k) && !KNOWN_PAYLOAD_KEYS.has(k)) delete obj[k];
+    if (hasSearchCleanupKey) {
+      for (const k of keys) {
+        if (SEARCH_KEY_CLEAN_SET.has(k) && !KNOWN_PAYLOAD_KEYS.has(k)) delete obj[k];
+      }
     }
   }
 }
 
+// [INVARIANT]: Halves Win32 backslash runs before `"` (odd run escapes the quote) while preserving literals inside single quotes.
 export function tokenizeCommandLine(input: string): string[] {
   const parts: string[] = [];
   let current = '';
@@ -245,7 +257,7 @@ function normalizeFieldSynonyms(obj: Record<string, unknown>): boolean {
     const trimmed = obj['command_line'].trim();
     const parts = tokenizeCommandLine(trimmed);
     obj['command'] = parts[0] ?? trimmed;
-    if (parts.length > 1) {
+    if (parts.length > 1 && (obj['args'] === undefined || isUnknownArray(obj['args']))) {
       const existingArgs = isUnknownArray(obj['args']) ? obj['args'] : [];
       obj['args'] = [...parts.slice(1), ...existingArgs];
     }
@@ -267,7 +279,7 @@ function resolveTypeByFieldPresence(obj: Record<string, unknown>, defaultToComma
   if (typeof obj['code'] === 'string') { obj['type'] = 'eval'; return true; }
   if (typeof obj['scriptPath'] === 'string') { obj['type'] = 'script'; return true; }
   if (typeof obj['command'] === 'string') { obj['type'] = 'command'; return true; }
-  if (defaultToCommandFrom !== undefined && !Object.hasOwn(obj, 'code') && !Object.hasOwn(obj, 'scriptPath')) {
+  if (defaultToCommandFrom !== undefined && !Object.hasOwn(obj, 'code') && !Object.hasOwn(obj, 'scriptPath') && isUnsetField(obj, 'command')) {
     obj['command'] = defaultToCommandFrom;
     obj['type'] = 'command';
     return true;
@@ -282,6 +294,7 @@ function resolveTypeByFieldPresence(obj: Record<string, unknown>, defaultToComma
 }
 
 function resolveExplicitTypeString(obj: Record<string, unknown>, rawType: string): void {
+  if (hasUnsafeStringChars(rawType)) return;
   const normalizedType = rawType.trim().toLowerCase();
   if (KNOWN_TYPES.has(normalizedType)) { obj['type'] = normalizedType; return; }
   if (EXEC_TYPE_SYNONYMS.has(normalizedType)) {
@@ -413,14 +426,14 @@ export const agentExecCliArgsSchema = z.object({
   help: z.boolean().optional(),
   version: z.boolean().optional(),
   json: z.boolean().optional(),
-  payload: NON_BLANK_CLI_STRING.optional(),
-  base64: NON_BLANK_CLI_STRING.optional(),
+  payload: NON_BLANK_CLI_STRING.max(100 * 1024 * 1024).optional(),
+  base64: NON_BLANK_CLI_STRING.max(134 * 1024 * 1024).optional(),
   payloadPath: NON_BLANK_CLI_PATH.optional(),
   'stdin-json': z.boolean().optional(),
-  target: safeString.max(1024).optional(),
+  target: NON_BLANK_CLI_STRING.max(1024).optional(),
   cwd: safePathString.refine(val => val.trim().length > 0, "cwd must not be empty").optional(),
-  timeout: z.union([z.string(), z.number()]).optional(),
-  timeoutMs: z.union([z.string(), z.number()]).optional(),
+  timeout: z.union([NON_BLANK_CLI_STRING.max(64), z.number().int().nonnegative().transform(val => Math.min(val, INT32_MAX))]).optional(),
+  timeoutMs: z.union([NON_BLANK_CLI_STRING.max(64), z.number().int().nonnegative().transform(val => Math.min(val, INT32_MAX))]).optional(),
 }).strict();
 export type AgentExecCliArgs = z.infer<typeof agentExecCliArgsSchema>;
 export const JsonEnvelopeSchema = z.looseObject({ status: z.union([z.literal("success"), z.literal("error")]), exit_code: z.number().int().optional() });

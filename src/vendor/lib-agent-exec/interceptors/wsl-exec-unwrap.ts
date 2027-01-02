@@ -1,12 +1,20 @@
 // @ts-nocheck
+import path from 'node:path';
+import { WSL_SESSION_VALUE_FLAG_SET } from '../argv/tool-specs.js';
 import { isWrapperOrPmCommand, unwrapShellWrapperChain } from './repl-tui-constants.js';
 import { resolveInlineCommand } from './system-command-context.js';
 import type { ExecutionContext } from './types.js';
 import { ANSI_RESET, ANSI_WARN, sanitizeBannerToken } from '../ansi.js';
 
-const WSL_PREFIX_VALUE_FLAGS: ReadonlySet<string> = new Set([
-  '-d', '--distribution', '-u', '--user', '--cd', '--shell-type',
-]);
+function resolveWslCdDir(rawDir: string, ctx: ExecutionContext): string {
+  if (rawDir.startsWith('/') || rawDir.startsWith('~') || /^[a-zA-Z]:[/\\]/.test(rawDir)) return rawDir;
+  const base = ctx.payload.cwd !== undefined && ctx.payload.cwd.length > 0
+    ? ctx.payload.cwd
+    : (ctx.cwd !== undefined && ctx.cwd.length > 0 ? ctx.cwd : process.cwd());
+  if (base === '~' || base.startsWith('~/')) return path.posix.join(base, rawDir);
+  if (base.startsWith('/')) return path.posix.resolve(base, rawDir);
+  return path.resolve(base, rawDir);
+}
 
 export interface WslExecPrefixInfo {
   execIdx: number;
@@ -27,7 +35,7 @@ export function inspectWslExecPrefix(args: readonly string[]): WslExecPrefixInfo
     const low = a.toLowerCase();
     if (low === '--') break;
     if (low === '-e' || low === '--exec') return { execIdx: i, cdDir, hasPrefixOverride };
-    if (WSL_PREFIX_VALUE_FLAGS.has(low)) {
+    if (WSL_SESSION_VALUE_FLAG_SET.has(low)) {
       if (low === '--cd') cdDir = args[i + 1];
       else hasPrefixOverride = true;
       i++;
@@ -41,14 +49,14 @@ export function inspectWslExecPrefix(args: readonly string[]): WslExecPrefixInfo
       hasPrefixOverride = true;
       continue;
     }
-    // First positional token before `-e`/`--exec` starts the WSL command itself.
+    // [INVARIANT]: First positional token before `-e`/`--exec` starts the WSL command itself; stop scanning prefix flags.
     break;
   }
   return { execIdx: -1, cdDir, hasPrefixOverride };
 }
 
 /**
- * [INTENT]: Unwrap `wsl [-e|--exec] <cmd> [args...]` onto `ctx` while preserving explicit
+ * [INTENT]: Unwrap `wsl (-e|--exec) <cmd> [args...]` onto `ctx` while preserving explicit
  * qualified or relative POSIX paths in `ctx.payload.command` and normalizing `ctx.cmdBasename` to lowercase.
  */
 export function unwrapWslExecToInnerCommand(
@@ -65,8 +73,9 @@ export function unwrapWslExecToInnerCommand(
   const normalized = innerCmd.replace(/^.*[/\\]/, '');
   if (normalized.length === 0) return false;
   if (cdDir !== undefined && cdDir.length > 0) {
-    ctx.payload.cwd = cdDir;
-    ctx.cwd = cdDir;
+    const resolvedCd = resolveWslCdDir(cdDir, ctx);
+    ctx.payload.cwd = resolvedCd;
+    ctx.cwd = resolvedCd;
   }
   ctx.cmdBasename = normalized.toLowerCase();
   ctx.args = preSlicedArgs ?? args.slice(execIdx + 2);
@@ -75,7 +84,7 @@ export function unwrapWslExecToInnerCommand(
   return true;
 }
 
-function isNestedInlineShellTarget(
+export function isNestedInlineShellTarget(
   innerBase: string,
   innerArgs: string[],
   structuralShellSet: ReadonlySet<string>,
@@ -91,9 +100,10 @@ function isNestedInlineShellTarget(
 }
 
 /**
- * [INTENT]: Transparently unwrap direct `wsl -e <cmd> [args...]` onto `target: 'wsl2'` so
- * downstream interceptors validate the real inner command, while still blocking direct or
- * wrapper-chained nested inline shells (e.g. `wsl -e bash -c ...`, `wsl -e env FOO=1 bash -c ...`).
+ * [INTENT]: Transparently unwrap direct `wsl (-e|--exec) <cmd> [args...]` onto `target: 'wsl2'` so
+ * downstream interceptors validate the real inner command; returns `false` on direct or
+ * wrapper-chained nested inline shells (e.g. `wsl -e bash -c ...`, `wsl -e env FOO=1 bash -c ...`)
+ * so downstream interceptors still block them.
  */
 export function tryUnwrapDirectWslExec(
   ctx: ExecutionContext,

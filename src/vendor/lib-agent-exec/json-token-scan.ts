@@ -1,4 +1,6 @@
 // @ts-nocheck
+import { sanitizeBannerToken } from './ansi.js';
+
 interface ScanState {
   out: string;
   lastCopied: number;
@@ -15,33 +17,94 @@ export function tryParse(json: string): unknown {
   }
 }
 
+function isJsonBoundaryWs(ch: string | undefined): boolean {
+  return ch === ' ' || ch === '\t' || ch === '\r' || ch === '\n';
+}
+
+function skipWsForward(s: string, start: number): number {
+  let i = start;
+  while (i < s.length && isJsonBoundaryWs(s[i])) i++;
+  return i;
+}
+
+function isStructuralStringClose(source: string, quoteIdx: number): boolean {
+  const nextIdx = skipWsForward(source, quoteIdx + 1);
+  const nextCh = source[nextIdx];
+  return nextCh === undefined || nextCh === ':' || nextCh === ',' || nextCh === '}' || nextCh === ']';
+}
+
+function isStructuralQuoteOpen(source: string, quoteIdx: number): boolean {
+  let i = quoteIdx - 1;
+  while (i >= 0 && isJsonBoundaryWs(source[i])) i--;
+  const prevCh = i >= 0 ? source[i] : undefined;
+  return prevCh === '{' || prevCh === '[' || prevCh === ':' || prevCh === ',';
+}
+
+/**
+ * [INTENT]: Unescape outer shell-escaped JSON structural quotes (`{\"k\":\"v\"}`) in one pass
+ * while preserving escaped quotes inside string values (e.g. `\\\"}\\\"`).
+ */
 function unescapeStructuralPrefix(source: string): string {
   if (!source.startsWith('{\\"') && !source.startsWith('{ \\"')) return source;
-  return source
-    .replace(/\{\s*\\"/g, '{"')
-    .replace(/\\"\s*:\s*\\"/g, '":"')
-    .replace(/\\"\s*,\s*\\"/g, '","')
-    .replace(/\\"\s*:\s*/g, '":')
-    .replace(/,\s*\\"/g, ',"')
-    .replace(/\\"\s*\}/g, '"}')
-    .replace(/\\"\s*\]/g, '"]')
-    .replace(/\[\s*\\"/g, '["');
+  let out = '';
+  let last = 0;
+  let inString = false;
+  for (let i = 0; i < source.length - 1; i++) {
+    if (source.charCodeAt(i) !== 92 || source.charCodeAt(i + 1) !== 34) continue;
+    let bs = 0;
+    for (let k = i - 1; k >= 0 && source.charCodeAt(k) === 92; k--) bs++;
+    if (bs !== 0) continue;
+    if (!inString && isStructuralQuoteOpen(source, i)) {
+      out += source.slice(last, i) + '"';
+      last = i + 2;
+      inString = true;
+      i++;
+      continue;
+    }
+    if (inString && isStructuralStringClose(source, i + 1)) {
+      out += source.slice(last, i) + '"';
+      last = i + 2;
+      inString = false;
+      i++;
+    }
+  }
+  return last === 0 ? source : out + source.slice(last);
 }
 
 const VALID_JSON_ESCAPES = new Set(['"', '\\', '/', 'b', 'f', 'n', 'r', 't']);
+
+function isHexDigitCode(code: number): boolean {
+  return (code >= 48 && code <= 57) || (code >= 65 && code <= 70) || (code >= 97 && code <= 102);
+}
+
+function hasHexDigitsAt(source: string, start: number, count: number): boolean {
+  if (start + count > source.length) return false;
+  for (let i = 0; i < count; i++) {
+    if (!isHexDigitCode(source.charCodeAt(start + i))) return false;
+  }
+  return true;
+}
 
 function appendEscapedChar(state: ScanState, source: string, ch: string): void {
   state.isEscaped = false;
   if (VALID_JSON_ESCAPES.has(ch)) {
     return;
   }
-  if (ch === 'u' && /^[0-9a-fA-F]{4}/.test(source.slice(state.index + 1, state.index + 5))) {
+  if (ch === 'u' && hasHexDigitsAt(source, state.index + 1, 4)) {
     return;
   }
-  if (ch === 'x' && /^[0-9a-fA-F]{2}/.test(source.slice(state.index + 1, state.index + 3))) {
+  if (ch === 'x' && hasHexDigitsAt(source, state.index + 1, 2)) {
     const hex = source.slice(state.index + 1, state.index + 3);
+    // [INVARIANT]: Preserve '\x00' as a literal escape instead of synthesizing a NUL byte.
     state.out += source.slice(state.lastCopied, state.index - 1) + (hex === '00' ? '\\\\x00' : `\\u00${hex}`);
     state.index += 2;
+    state.lastCopied = state.index + 1;
+    return;
+  }
+  if (ch === '\n' || ch === '\t' || ch === '\r') {
+    if (ch === '\r' && source[state.index + 1] === '\n') state.index++;
+    const escapedCtrl = ch === '\t' ? '\\\\\\t' : '\\\\\\n';
+    state.out += source.slice(state.lastCopied, state.index - (ch === '\r' && source[state.index] === '\n' ? 2 : 1)) + escapedCtrl;
     state.lastCopied = state.index + 1;
     return;
   }
@@ -157,7 +220,7 @@ export function tryTokenAwareJson(trimmed: string): unknown {
     return tryParse(scanTokenAwareJson(unescapeStructuralPrefix(trimmed)));
   } catch (err: unknown) {
     if (!(err instanceof SyntaxError)) {
-      console.error(`⚠️ Token-aware JSON heal error: ${err instanceof Error ? err.message : String(err)}`);
+      console.error(`⚠️ Token-aware JSON heal error: ${sanitizeBannerToken(err instanceof Error ? err.message : String(err))}`);
     }
     return undefined;
   }

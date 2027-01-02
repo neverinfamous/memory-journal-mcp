@@ -28,7 +28,6 @@ const URI_OR_DRIVE_COLON_RE = /^[a-zA-Z]:(?:[/\\]|$)/;
 const FILE_EXT_SHORT_RE = /\.[a-zA-Z0-9_-]{1,6}$/;
 const FILE_EXT_ALNUM_RE = /\.[a-zA-Z0-9]{1,6}$/;
 const MNT_PREFIX_RE = /^\/mnt\/[a-zA-Z](?:\/|$)/i;
-const MNT_CAPTURE_RE = /^\/mnt\/([a-zA-Z])(?:\/(.*))?$/i;
 const DOT_STAR_NO_SLASH_RE = /(?<![/\\])\.\*/;
 const MULTI_DOT_EXT_GLOB_RE = /^[a-zA-Z0-9_-]+(?:\.[a-zA-Z0-9_-]+)+\.\*$/;
 const GLOB_SIMPLE_TOKEN_RE = /^[*?a-zA-Z0-9_.-]+$/;
@@ -39,11 +38,11 @@ function normalizeSearchHostPath(val: string): string {
 }
 
 export function hasUnambiguousRegexMeta(arg: string): boolean {
-  return UNAMBIGUOUS_REGEX_META_RE.test(arg) || arg.includes('|');
+  return UNAMBIGUOUS_REGEX_META_RE.test(arg);
 }
 
 function hasNonGlobRegexMeta(arg: string): boolean {
-  return NON_GLOB_REGEX_META_RE.test(arg) || arg.includes('|');
+  return NON_GLOB_REGEX_META_RE.test(arg);
 }
 
 // [INTENT]: Recognize real filesystem paths/globs that legally contain `+` (e.g. `.pnpm/@scope+pkg*`) or `[id]` segments before regex-meta rejection.
@@ -73,12 +72,14 @@ function resolveSafeSearchTarget(arg: string, cwd?: string): string | undefined 
   if (isWin32NonHostPosixPath(arg) || hasUnsafeSearchFsPath(arg)) return undefined;
   const normArg = normalizeSearchHostPath(arg);
   if (hasUnsafeSearchFsPath(normArg)) return undefined;
-  let baseDir = process.cwd();
+  let baseDir: string;
   if (cwd !== undefined && cwd.length > 0) {
     if (isWin32NonHostPosixPath(cwd) || hasUnsafeSearchFsPath(cwd)) return undefined;
     const normCwd = normalizeSearchHostPath(cwd);
     if (hasUnsafeSearchFsPath(normCwd)) return undefined;
     baseDir = path.resolve(normCwd);
+  } else {
+    baseDir = process.cwd();
   }
   if (hasUnsafeSearchFsPath(baseDir)) return undefined;
   const resolved = path.resolve(baseDir, normArg);
@@ -91,7 +92,7 @@ export function existsOnDisk(arg: string, cwd?: string): boolean {
     if (resolved === undefined) return false;
     return fs.existsSync(resolved);
   } catch (err: unknown) {
-    if (!isIgnorableSearchFsError(err)) console.error(`⚠️ Path exists check warning (${sanitizeBannerToken(arg)}): ${err instanceof Error ? err.message : String(err)}`);
+    if (!isIgnorableSearchFsError(err)) console.error(`⚠️ Path exists check warning (${sanitizeBannerToken(arg)}): ${sanitizeBannerToken(err instanceof Error ? err.message : String(err))}`);
     return false;
   }
 }
@@ -156,14 +157,15 @@ export function isSecondExistingTargetOnly(
   first: string, second: string, cwd?: string, cache?: Map<string, 'dir' | 'file' | 'none'>,
 ): boolean {
   try {
-    const resolvedSecond = resolveSafeSearchTarget(second, cwd);
-    if (resolvedSecond === undefined) return false;
     if (
-      isGlobPathArg(second, cwd, cache)
+      !hasUnsafeSearchFsPath(second)
+      && isGlobPathArg(second, cwd, cache)
       && (second.includes('/') || second.includes('\\') || FILE_EXT_SHORT_RE.test(second))
     ) {
       return true;
     }
+    const resolvedSecond = resolveSafeSearchTarget(second, cwd);
+    if (resolvedSecond === undefined) return false;
     const secondKind = cachedStatByPath(resolvedSecond, cache);
     if (secondKind === 'none') return false;
     const resolvedFirst = resolveSafeSearchTarget(first, cwd);
@@ -171,7 +173,7 @@ export function isSecondExistingTargetOnly(
     if (cachedStatByPath(resolvedFirst, cache) === 'none') return true;
     return first !== '.' && first !== '..' && secondKind === 'file';
   } catch (err: unknown) {
-    if (!isIgnorableSearchFsError(err)) console.error(`⚠️ Search target probe warning: ${err instanceof Error ? err.message : String(err)}`);
+    if (!isIgnorableSearchFsError(err)) console.error(`⚠️ Search target probe warning: ${sanitizeBannerToken(err instanceof Error ? err.message : String(err))}`);
     return false;
   }
 }
@@ -183,7 +185,7 @@ function statIsDirectory(target: string, cache?: Map<string, 'dir' | 'file' | 'n
     const kind = cachedStatByPath(resolved, cache);
     return kind === 'none' ? undefined : kind === 'dir';
   } catch (err: unknown) {
-    if (!isIgnorableSearchFsError(err)) console.error(`⚠️ Dir stat warning (${sanitizeBannerToken(target)}): ${err instanceof Error ? err.message : String(err)}`);
+    if (!isIgnorableSearchFsError(err)) console.error(`⚠️ Dir stat warning (${sanitizeBannerToken(target)}): ${sanitizeBannerToken(err instanceof Error ? err.message : String(err))}`);
     return undefined;
   }
 }
@@ -197,7 +199,7 @@ function resolveExistingDirectory(arg: string, cwd?: string, cache?: Map<string,
 function structuredTrailingSepDirectory(arg: string): boolean {
   return hasUnmistakableStructuredPathPrefix(arg)
     && (arg.endsWith('/') || arg.endsWith('\\'))
-    && !UNAMBIGUOUS_REGEX_META_RE.test(arg);
+    && !UNAMBIGUOUS_REGEX_META_RE.test(arg.replace(/[+[\]]/g, ''));
 }
 
 function isRelativeOrTrailingSepDirectory(arg: string): boolean {
@@ -209,18 +211,16 @@ export function isObviousDirectoryArg(arg: string): boolean {
 }
 
 function lacksFileExtension(arg: string): boolean {
-  return !FILE_EXT_ALNUM_RE.test(arg) && path.extname(arg).length === 0;
+  return !FILE_EXT_ALNUM_RE.test(arg) && path.posix.extname(arg.replace(/\\/g, '/')).length === 0;
 }
 
 function isWin32MntDirectory(arg: string, cache?: Map<string, 'dir' | 'file' | 'none'>): boolean {
   if (hasUnsafeSearchFsPath(arg)) return false;
-  const winMapped = arg.replace(MNT_CAPTURE_RE, (_match, drive: string, rest?: string) =>
-    `${drive.toUpperCase()}:\\${(rest ?? '').replace(/\//g, '\\')}`
-  );
+  const winMapped = convertToWindowsPath(arg);
   if (hasUnsafeSearchFsPath(winMapped)) return false;
   const existing = statIsDirectory(winMapped, cache);
   if (existing !== undefined) return existing;
-  return lacksFileExtension(arg);
+  return !isExtensionlessKnownFile(arg) && lacksFileExtension(arg);
 }
 
 function hasNonRelativeBackslashEscape(arg: string, cwd?: string, cache?: Map<string, 'dir' | 'file' | 'none'>): boolean {
@@ -247,7 +247,7 @@ export function statPathKindOnDisk(arg: string, cwd?: string, cache?: Map<string
     if (resolved === undefined) return 'none';
     return cachedStatByPath(resolved, cache);
   } catch (err: unknown) {
-    if (!isIgnorableSearchFsError(err)) console.error(`⚠️ Path stat check warning (${sanitizeBannerToken(arg)}): ${err instanceof Error ? err.message : String(err)}`);
+    if (!isIgnorableSearchFsError(err)) console.error(`⚠️ Path stat check warning (${sanitizeBannerToken(arg)}): ${sanitizeBannerToken(err instanceof Error ? err.message : String(err))}`);
     return 'none';
   }
 }
@@ -266,7 +266,7 @@ export function isLikelyDirectoryArg(arg: string, cwd?: string, cache?: Map<stri
   if (existing !== undefined) return existing;
   if (hasMeta) return structuredTrailingSepDirectory(arg);
   if (arg.startsWith('/')) return KNOWN_POSIX_ROOT_DIRS_REGEX.test(arg);
-  if (WIN_DRIVE_SLASH_RE.test(arg)) return lacksFileExtension(arg);
+  if (WIN_DRIVE_SLASH_RE.test(arg)) return !isExtensionlessKnownFile(arg) && lacksFileExtension(arg);
   if (hasNonRelativeBackslashEscape(arg, cwd, cache)) return false;
   if (FILE_EXT_ALNUM_RE.test(arg)) return false;
   if (isExtensionlessKnownFile(arg)) return false;
@@ -367,6 +367,7 @@ export function pruneMissingRgTargetsAfterGlob(
   args: string[],
   globCwd: string,
   knownExisting?: ReadonlySet<string>,
+  onPruned?: (kept: string[]) => void,
 ): string[] | null {
   const toolFlags = FLAGS_WITH_ARG_SET_BY_TOOL['rg'];
   let hasFilesFlag = false;
@@ -396,7 +397,8 @@ export function pruneMissingRgTargetsAfterGlob(
     if (a.includes('*') || a.includes('?') || a === '~' || a.startsWith('~/')) continue;
     if (hasFilesFlag && hasUnambiguousRegexMeta(a)) continue;
     if (process.platform === 'win32' && a.startsWith('/') && !MNT_PREFIX_RE.test(a)) continue;
-    const isPathLike = a.includes('/') || a.includes('\\') || FILE_EXT_ALNUM_RE.test(a);
+    const hasSep = a.includes('/') || a.includes('\\');
+    const isPathLike = hasSep || ((!hasFilesFlag && patternIdx !== -1 && i < patternIdx) ? false : FILE_EXT_ALNUM_RE.test(a));
     if (!isPathLike) continue;
     const cache = (kindCache ??= new Map<string, 'dir' | 'file' | 'none'>());
     if (statPathKindOnDisk(a, globCwd, cache) !== 'none') existingCount += 1;
@@ -408,6 +410,8 @@ export function pruneMissingRgTargetsAfterGlob(
   if (existingCount === 0 || missingSet === undefined || missingNames === undefined) return null;
   if (statPathKindOnDisk(globCwd, undefined, kindCache) === 'none') return null;
   const kept = args.filter((_a, idx) => !missingSet.has(idx));
+  // [INVARIANT]: Must run before healing banners so callers (e.g. `payload.args`) update before console-error telemetry captures the payload.
+  onPruned?.(kept);
   console.error(`\n${ANSI_WARN}   💡 AGENT HINT: Search target(s) ${missingNames.map(n => `'${sanitizeBannerToken(n)}'`).join(', ')} do not exist on disk.${ANSI_RESET}`);
   console.error(`${ANSI_WARN}   🛠️ AUTONOMOUS HEALING: Skipping non-existent 'rg' target(s) so search proceeds cleanly against ${existingCount} existing target(s)... (Frictionless Recovery)${ANSI_RESET}`);
   return kept;

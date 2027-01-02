@@ -7,8 +7,9 @@ import {
   parsePosixShellInvocation,
   parsePwshShellInvocation,
 } from '../argv/shell-cli-parsers.js';
-import { normalizeToolBasename, readEnvSplitFlagValue } from '../argv/tool-specs.js';
-import { unwrapCommandWrapperChain } from '../argv/wrapper-unwrapper.js';
+import { PM_WRAPPER_BASES, POSIX_SHELL_BASE_SET as POSIX_SHELL_BASES, normalizeToolBasename, readEnvSplitFlagValue } from '../argv/tool-specs.js';
+import { tryUnwrapSuCommandFlag } from '../argv/wrapper-helpers.js';
+import { inspectPmWrapperTokens, unwrapCommandWrapperChain } from '../argv/wrapper-unwrapper.js';
 import { parseCmdExeSwitchArg } from '../path-convert.js';
 import { type ShellProgramIR, parseShellProgram } from '../shell-ir/shell-parser.js';
 import { tokenizeEnvSplitString } from '../wsl-env-sanitizer.js';
@@ -21,7 +22,6 @@ import {
   findDoubleQuotedParenSubstEnd,
   isWrapperConsumingShortCluster,
   normalizeShellCmdToken,
-  parseSuCommandShortFlag,
   quoteArgvToken,
   skipLeadingEnvOptionsAndAssigns,
   stripLeadingParamFallback,
@@ -38,7 +38,6 @@ export interface BodyInvocation {
   readonly isOuterSegmentHead: boolean;
 }
 
-const POSIX_SHELL_BASES: ReadonlySet<string> = new Set(['bash', 'sh', 'zsh', 'ash', 'dash']);
 const PWSH_BASES: ReadonlySet<string> = new Set(['pwsh', 'powershell']);
 const CMD_PRINT_ONLY_RE = /[vV]/;
 
@@ -76,7 +75,13 @@ function stripLeadingSubstPrefixes(tok: string, isPwsh: boolean): string {
 
 function cleanCommandToken(raw: string, isPwsh = false): { rawCmd: string; base: string } {
   const noSub = stripLeadingSubstPrefixes(stripLeadingParamFallback(raw), isPwsh);
-  const trimmed = stripTrailingDelims(noSub.replace(/^['"(]+/, ''));
+  let lead = 0;
+  while (lead < noSub.length) {
+    const c = noSub.charCodeAt(lead);
+    if (c === 39 || c === 34 || c === 40) { lead++; continue; }
+    break;
+  }
+  const trimmed = stripTrailingDelims(lead === 0 ? noSub : noSub.slice(lead));
   const norm = isPwsh ? trimmed : normalizeShellCmdToken(trimmed);
   const slash = Math.max(norm.lastIndexOf('/'), norm.lastIndexOf('\\'));
   const rawCmd = slash >= 0 ? norm.slice(slash + 1) : norm;
@@ -91,12 +96,8 @@ function peelSuInvocation(args: readonly string[]): { innerBody: string | undefi
     if (a === '--') {
       return i + 1 < args.length ? { innerBody: undefined, restTokens: args.slice(i + 1) } : { innerBody: undefined, restTokens: undefined };
     }
-    if (a === '--command') return { innerBody: args[i + 1], restTokens: undefined };
-    if (a.startsWith('--command=')) return { innerBody: a.slice('--command='.length), restTokens: undefined };
-    const shortSu = parseSuCommandShortFlag(a);
-    if (shortSu !== null) {
-      return { innerBody: shortSu.attached.length > 0 ? shortSu.attached : args[i + 1], restTokens: undefined };
-    }
+    const suCmd = tryUnwrapSuCommandFlag(args, i);
+    if (suCmd !== null) return { innerBody: suCmd.body, restTokens: undefined };
     if ((suValFlags !== undefined && suValFlags.has(a)) || isWrapperConsumingShortCluster('su', a)) {
       i += 1;
       continue;
@@ -179,8 +180,18 @@ function extractInlineWrapperBody(base: string, args: readonly string[], allowCm
   return undefined;
 }
 
+function peelEnvSplitTrailing(
+  trailing: readonly string[], out: BodyInvocation[], depth: number, isPwsh: boolean, irResolver?: BodyIrResolver,
+  onTruncated?: () => void,
+): void {
+  if (trailing.length === 0) return;
+  const envSkipIdx = skipLeadingEnvOptionsAndAssigns(trailing);
+  if (envSkipIdx < trailing.length) peelSegmentTokens(trailing.slice(envSkipIdx), out, depth + 1, isPwsh, irResolver, onTruncated);
+}
+
 function tryPeelEnvSplit(
   restArgs: readonly string[], out: BodyInvocation[], depth: number, isPwsh: boolean, irResolver?: BodyIrResolver,
+  onTruncated?: () => void,
 ): boolean {
   const envValFlags = SHELL_BODY_WRAPPER_VALUE_FLAGS['env'];
   for (let i = 0; i < restArgs.length; i++) {
@@ -188,12 +199,12 @@ function tryPeelEnvSplit(
     if (a === '--') return false;
     const split = readEnvSplitFlagValue(a, restArgs[i + 1]);
     if (split !== null) {
+      const trailing = restArgs.slice(i + (split.consumesNext ? 2 : 1));
       if (split.value.includes(';') || split.value.includes('|') || split.value.includes('&') || split.value.includes('\n')) {
-        collectBodyInvocationsInternal(split.value, out, depth + 1, false, irResolver);
+        collectBodyInvocationsInternal(split.value, out, depth + 1, false, irResolver, onTruncated);
+        peelEnvSplitTrailing(trailing, out, depth, isPwsh, irResolver, onTruncated);
       } else {
-        const combined = [...tokenizeEnvSplitString(split.value), ...restArgs.slice(i + (split.consumesNext ? 2 : 1))];
-        const envSkipIdx = skipLeadingEnvOptionsAndAssigns(combined);
-        if (envSkipIdx < combined.length) peelSegmentTokens(combined.slice(envSkipIdx), out, depth + 1, isPwsh, irResolver);
+        peelEnvSplitTrailing([...tokenizeEnvSplitString(split.value), ...trailing], out, depth, isPwsh, irResolver, onTruncated);
       }
       return true;
     }
@@ -206,8 +217,10 @@ function tryPeelEnvSplit(
 
 function peelSegmentTokens(
   tokens: readonly string[], out: BodyInvocation[], depth: number, isPwsh: boolean, irResolver?: BodyIrResolver,
+  onTruncated?: () => void,
 ): void {
-  if (depth > 6 || tokens.length === 0) return;
+  if (tokens.length === 0) return;
+  if (depth > 6) { onTruncated?.(); return; }
   const expanded = expandAttachedWrapperTokens(tokens);
   const startIdx = skipLeadingControlAndAssigns(expanded, isPwsh);
   if (startIdx === null) return;
@@ -223,7 +236,7 @@ function peelSegmentTokens(
     const evalArgs = restArgs[0] === '--' ? restArgs.slice(1) : restArgs;
     const evalScript = evalArgs.join(' ').trim();
     if (evalScript.length > 0) {
-      collectBodyInvocationsInternal(evalScript, out, depth + 1, isPwsh, irResolver);
+      collectBodyInvocationsInternal(evalScript, out, depth + 1, isPwsh, irResolver, onTruncated);
     }
     return;
   }
@@ -231,24 +244,48 @@ function peelSegmentTokens(
   if (base === 'su') {
     const suRes = peelSuInvocation(restArgs);
     if (suRes.innerBody !== undefined && suRes.innerBody.trim().length > 0) {
-      collectBodyInvocationsInternal(suRes.innerBody, out, depth + 1, false, irResolver);
+      collectBodyInvocationsInternal(suRes.innerBody, out, depth + 1, false, irResolver, onTruncated);
     } else if (suRes.restTokens !== undefined) {
-      peelSegmentTokens(suRes.restTokens, out, depth + 1, false, irResolver);
+      peelSegmentTokens(suRes.restTokens, out, depth + 1, false, irResolver, onTruncated);
     }
     return;
   }
-  if (base === 'env' && tryPeelEnvSplit(restArgs, out, depth, isPwsh, irResolver)) return;
+  if (base === 'env' && tryPeelEnvSplit(restArgs, out, depth, isPwsh, irResolver, onTruncated)) return;
 
   const inlineBody = extractInlineWrapperBody(base, restArgs, true);
   if (inlineBody !== undefined && inlineBody.trim().length > 0) {
-    collectBodyInvocationsInternal(inlineBody, out, depth + 1, PWSH_BASES.has(base), irResolver);
+    collectBodyInvocationsInternal(inlineBody, out, depth + 1, PWSH_BASES.has(base), irResolver, onTruncated);
     return;
   }
   if (SHELL_BODY_WRAPPERS.has(base)) {
     const sysUnwrapped = unwrapCommandWrapperChain(rawCmd, restArgs, false);
+    if (sysUnwrapped.truncated === true) { onTruncated?.(); return; }
     if (sysUnwrapped.wasUnwrapped && sysUnwrapped.cmdBasename.length > 0) {
-      peelSegmentTokens([sysUnwrapped.cmdBasename, ...sysUnwrapped.args], out, depth + 1, isPwsh, irResolver);
+      peelSegmentTokens([sysUnwrapped.cmdBasename, ...sysUnwrapped.args], out, depth + 1, isPwsh, irResolver, onTruncated);
     }
+    return;
+  }
+  if (PM_WRAPPER_BASES.has(base)) {
+    let curBase = base;
+    let curArgs: readonly string[] = restArgs;
+    let completed = false;
+    for (let hop = 0; hop < 16; hop++) {
+      const pm = inspectPmWrapperTokens(curBase, curArgs, true);
+      if (pm === null || pm.base.length === 0) { completed = true; break; }
+      if (!PM_WRAPPER_BASES.has(pm.base)) {
+        if (SHELL_BODY_WRAPPERS.has(pm.base) || POSIX_SHELL_BASES.has(pm.base) || PWSH_BASES.has(pm.base) || pm.base === 'cmd' || pm.base === 'eval' || pm.base === 'su' || pm.base === 'env') {
+          peelSegmentTokens([pm.base, ...pm.args], out, depth + 1, isPwsh, irResolver, onTruncated);
+        } else {
+          out.push({ rawCmd: pm.base, base: pm.base, args: pm.args, isOuterSegmentHead: false });
+        }
+        completed = true;
+        break;
+      }
+      out.push({ rawCmd: pm.base, base: pm.base, args: pm.args, isOuterSegmentHead: false });
+      curBase = pm.base;
+      curArgs = pm.args;
+    }
+    if (!completed) onTruncated?.();
   }
 }
 
@@ -272,7 +309,7 @@ export function createBodyIrMemo(): BodyIrResolver {
     if (small.length < 4) small.push({ text, isPwsh, norm: normalizeVariables, ir });
     else {
       overflow ??= new Map();
-      overflow.set(`${isPwsh ? '1' : '0'}:${normalizeVariables ? '1' : '0'}:${text}`, ir);
+      overflow.set(key.length > 0 ? key : `${isPwsh ? '1' : '0'}:${normalizeVariables ? '1' : '0'}:${text}`, ir);
     }
     return ir;
   };
@@ -280,27 +317,30 @@ export function createBodyIrMemo(): BodyIrResolver {
 
 function collectBodyInvocationsInternal(
   body: string, out: BodyInvocation[], depth: number, isPwsh: boolean, irResolver?: BodyIrResolver,
+  onTruncated?: () => void,
 ): void {
-  if (depth > 6 || body.length === 0) return;
+  if (body.length === 0) return;
+  if (depth > 6) { onTruncated?.(); return; }
   const ir = irResolver !== undefined
     ? irResolver(body, isPwsh, false)
     : parseShellProgram(body, isPwsh ? 'pwsh' : 'posix', { lineContinuationsStripped: true, normalizeVariables: false });
   for (const seg of ir.segments) {
-    if (seg.argv.length > 0) peelSegmentTokens(seg.argv, out, depth, isPwsh, irResolver);
+    if (seg.argv.length > 0) peelSegmentTokens(seg.argv, out, depth, isPwsh, irResolver, onTruncated);
   }
   for (const nested of ir.nestedSources) {
     if (nested.kind !== 'heredoc') {
-      collectBodyInvocationsInternal(nested.code, out, depth + 1, nested.dialect === 'pwsh', irResolver);
+      collectBodyInvocationsInternal(nested.code, out, depth + 1, nested.dialect === 'pwsh', irResolver, onTruncated);
     }
   }
 }
 
 /**
  * [INTENT]: Parse a shell body into a flat list of outer and wrapper-peeled command invocations in O(N).
+ * [BOUNDARY]: Caps recursion at `depth > 6` and system/PM-wrapper unwrapping at 16 hops (invoking `onTruncated` on `depth > 6` or `truncated: true`).
  */
-export function collectBodyInvocations(body: string, isPwsh = false, irResolver?: BodyIrResolver): BodyInvocation[] {
+export function collectBodyInvocations(body: string, isPwsh = false, irResolver?: BodyIrResolver, onTruncated?: () => void): BodyInvocation[] {
   const out: BodyInvocation[] = [];
-  collectBodyInvocationsInternal(body, out, 0, isPwsh, irResolver);
+  collectBodyInvocationsInternal(body, out, 0, isPwsh, irResolver, onTruncated);
   return out;
 }
 
@@ -308,7 +348,7 @@ export function collectBodyInvocations(body: string, isPwsh = false, irResolver?
  * [INTENT]: Return a per-scan memoized `collectBodyInvocations` resolver using 2 fast inline slots
  * plus lazy `Map` fallback so 3+ body variants still avoid redundant `parseShellProgram` passes.
  */
-export function createBodyInvocationMemo(irResolver?: BodyIrResolver): (body: string, isPwsh?: boolean) => readonly BodyInvocation[] {
+export function createBodyInvocationMemo(irResolver?: BodyIrResolver, onTruncated?: () => void): (body: string, isPwsh?: boolean) => readonly BodyInvocation[] {
   let keyA: string | undefined;
   let pwshA = false;
   let valA: BodyInvocation[] | undefined;
@@ -322,12 +362,12 @@ export function createBodyInvocationMemo(irResolver?: BodyIrResolver): (body: st
     const mapKey = overflowMap !== undefined ? `${isPwsh ? '1' : '0'}:${body}` : '';
     const mapHit = overflowMap?.get(mapKey);
     if (mapHit !== undefined) return mapHit;
-    const parsed = collectBodyInvocations(body, isPwsh, irResolver);
+    const parsed = collectBodyInvocations(body, isPwsh, irResolver, onTruncated);
     if (keyA === undefined) { keyA = body; pwshA = isPwsh; valA = parsed; }
     else if (keyB === undefined) { keyB = body; pwshB = isPwsh; valB = parsed; }
     else {
       overflowMap ??= new Map();
-      overflowMap.set(`${isPwsh ? '1' : '0'}:${body}`, parsed);
+      overflowMap.set(mapKey.length > 0 ? mapKey : `${isPwsh ? '1' : '0'}:${body}`, parsed);
     }
     return parsed;
   };
@@ -343,8 +383,7 @@ export function peelLeadingShellWrapperText(seg: string): { matched: true; tail:
   if (POSIX_SHELL_BASES.has(base)) {
     const parsed = parsePosixShellInvocation(rest);
     if (!parsed.sawInlineC || parsed.inlineBody === undefined) return { matched: false, toks };
-    const parts = [parsed.inlineBody, ...parsed.postCommandArgs];
-    return { matched: true, tail: parts.join(' ').trimStart() };
+    return { matched: true, tail: parsed.inlineBody.trimStart() };
   }
   if (PWSH_BASES.has(base)) {
     const parsed = parsePwshShellInvocation(rest);
@@ -352,13 +391,19 @@ export function peelLeadingShellWrapperText(seg: string): { matched: true; tail:
     return { matched: true, tail: (parsed.inlineBody ?? '').trimStart() };
   }
   if (base === 'wsl') {
-    const first = rest[0]?.toLowerCase();
-    if ((first === '-c' || first === '-command' || first === '/c' || first === '/r') && rest.length > 1) {
-      return { matched: true, tail: rest.slice(1).join(' ').trimStart() };
+    const inline = extractInlineWrapperBody(base, rest, false);
+    if (inline !== undefined && inline.length > 0) {
+      return { matched: true, tail: inline.trimStart() };
     }
-    const sw = first !== undefined ? parseCmdExeSwitchArg(rest[0] ?? '') : null;
+    const first = rest[0];
+    const sw = first !== undefined ? parseCmdExeSwitchArg(first) : null;
     if (sw !== null && sw.kind === 'c' && (sw.rest.length > 0 || rest.length > 1)) {
       const parts = sw.rest.length > 0 ? [sw.rest, ...rest.slice(1)] : rest.slice(1);
+      return { matched: true, tail: parts.join(' ').trimStart() };
+    }
+    const unwrapped = unwrapCommandWrapperChain('wsl', rest, false);
+    if (unwrapped.wasUnwrapped && unwrapped.cmdBasename.length > 0 && unwrapped.cmdBasename !== 'wsl' && unwrapped.cmdBasename !== 'wsl.exe') {
+      const parts = [unwrapped.cmdBasename, ...unwrapped.args];
       return { matched: true, tail: parts.join(' ').trimStart() };
     }
     return { matched: false, toks };

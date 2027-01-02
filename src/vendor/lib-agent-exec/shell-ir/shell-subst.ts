@@ -1,8 +1,25 @@
 // @ts-nocheck
 /**
- * [INTENT]: Pure, zero-dependency shell escape decoders, PowerShell comment-boundary helpers,
+ * [INTENT]: Pure, zero-external-dependency shell escape decoders, PowerShell comment-boundary helpers,
  * and balanced substitution scanners shared across `src/shell-ir/` and interceptor scanners.
  */
+
+import {
+  findPwshBlockCommentEnd,
+  findPwshDoubleQuotedParenSubstEnd,
+  isPwshCommentBoundaryChar,
+  isPwshDoubleQuote,
+  isPwshSingleQuote,
+  scanPwshHereString,
+} from './shell-pwsh-quotes.js';
+export {
+  findPwshBlockCommentEnd,
+  findPwshDoubleQuotedParenSubstEnd,
+  isPwshCommentBoundaryChar,
+  isPwshDoubleQuote,
+  isPwshSingleQuote,
+  scanPwshHereString,
+};
 
 export type ShellDialect = 'posix' | 'pwsh' | 'cmd';
 
@@ -11,107 +28,29 @@ export interface ShellSpan {
   readonly end: number;
 }
 
-const ANSI_C_SIMPLE_ESCAPES: Readonly<Record<string, string>> = {
-  a: '\x07', b: '\b', e: '\x1b', E: '\x1b', f: '\f', n: '\n', r: '\r', t: '\t', v: '\v', '\\': '\\', "'": "'", '"': '"', '?': '?',
+import {
+  decodeAnsiCString,
+  decodePwshDoubleQuotedInner,
+  findAnsiCSingleQuoteClose,
+  stripPwshNonDelimBacktickEscapes,
+  unescapeDoubleQuotedInner,
+} from './shell-escape-decode.js';
+export {
+  decodeAnsiCString,
+  decodePwshDoubleQuotedInner,
+  stripPwshNonDelimBacktickEscapes,
+  unescapeDoubleQuotedInner,
 };
 
-const HEX_DIGIT_RE = /^[0-9a-fA-F]$/;
-const OCT_DIGIT_RE = /^[0-7]$/;
-const PWSH_NON_DELIM_BACKTICK_ESC_RE = /`(?![0abefnrtv\r\n"'`;|&$])([^\r\n])/g;
 const POSIX_SUBST_WORD_DELIM_RE = /[\s;|&(){}#]/;
 const COMMENT_BOUNDARY_PREV_RE = /[\s;(|&)]/;
-const PWSH_COMMENT_BOUNDARY_PREV_RE = /[\s;(|&){}]/;
 const CASE_CMD_START_KW = new Set(['then', 'do', 'else', 'elif', 'time', 'if', 'while', 'until']);
 const CASE_CMD_DELIM_RE = /[;\n&|({]/;
 
-export function isPwshCommentBoundaryChar(ch: string | undefined): boolean {
-  return ch === undefined || PWSH_COMMENT_BOUNDARY_PREV_RE.test(ch);
-}
-
-export function findPwshBlockCommentEnd(source: string, startIdx: number): number {
-  const close = source.indexOf('#>', startIdx + 2);
-  return close === -1 ? source.length : close + 2;
-}
-
-const PWSH_SIMPLE_ESCAPES: ReadonlyMap<string, string> = new Map([
-  ['0', '\0'], ['a', '\x07'], ['b', '\b'], ['e', '\x1b'], ['f', '\f'], ['n', '\n'], ['r', '\r'], ['t', '\t'], ['v', '\v'],
-]);
-
-export function decodePwshDoubleQuotedInner(raw: string): string {
-  if (!raw.includes('`') && !raw.includes('""')) return raw;
-  let out = '';
-  for (let i = 0; i < raw.length; i++) {
-    const ch = raw.charAt(i);
-    if (ch === '`' && i + 1 < raw.length) {
-      const esc = raw.charAt(i + 1);
-      if (esc === '\r' && raw[i + 2] === '\n') { i += 2; continue; }
-      if (esc === '\n') { i++; continue; }
-      out += PWSH_SIMPLE_ESCAPES.get(esc) ?? esc;
-      i++;
-      continue;
-    }
-    if (ch === '"' && raw[i + 1] === '"') { out += '"'; i++; continue; }
-    out += ch;
-  }
-  return out;
-}
-
-/** [INTENT]: Decode POSIX ANSI-C ($'...') escape sequences into normalized command text. */
-export function decodeAnsiCString(raw: string): string {
-  if (!raw.includes('\\')) return raw;
-  let out = '';
-  for (let i = 0; i < raw.length; i++) {
-    const ch = raw.charAt(i);
-    if (ch !== '\\' || i + 1 >= raw.length) { out += ch; continue; }
-    const esc = raw.charAt(i + 1);
-    const simple = Object.hasOwn(ANSI_C_SIMPLE_ESCAPES, esc) ? ANSI_C_SIMPLE_ESCAPES[esc] : undefined;
-    if (simple !== undefined) { out += simple; i++; continue; }
-    if (esc === 'x') {
-      let hex = '';
-      while (hex.length < 2 && HEX_DIGIT_RE.test(raw[i + 2 + hex.length] ?? '')) hex += raw.charAt(i + 2 + hex.length);
-      if (hex.length > 0) { out += String.fromCharCode(parseInt(hex, 16)); i += 1 + hex.length; continue; }
-    } else if (esc === 'u' || esc === 'U') {
-      const maxDigits = esc === 'u' ? 4 : 8;
-      let hex = '';
-      while (hex.length < maxDigits && HEX_DIGIT_RE.test(raw[i + 2 + hex.length] ?? '')) hex += raw.charAt(i + 2 + hex.length);
-      if (hex.length > 0) {
-        const cp = parseInt(hex, 16);
-        out += cp <= 0x10ffff ? String.fromCodePoint(cp) : `\\${esc}${hex}`;
-        i += 1 + hex.length;
-        continue;
-      }
-    } else if (OCT_DIGIT_RE.test(esc)) {
-      let oct = esc;
-      while (oct.length < 3 && OCT_DIGIT_RE.test(raw[i + 1 + oct.length] ?? '')) oct += raw.charAt(i + 1 + oct.length);
-      out += String.fromCharCode(parseInt(oct, 8) & 0xff);
-      i += oct.length;
-      continue;
-    } else if (esc === 'c' && i + 2 < raw.length) {
-      const ctrl = raw.charCodeAt(i + 2);
-      out += ctrl === 63 ? '\x7f' : String.fromCharCode(ctrl & 0x1f);
-      i += 2;
-      continue;
-    }
-    out += `\\${esc}`;
-    i++;
-  }
-  return out;
-}
-
-const UNESCAPE_DQ_LINE_CONT_RE = /\\\r?\n/g;
-const UNESCAPE_DQ_CHAR_RE = /\\(["\\$`])/g;
+const BACKTICK_UNESCAPE_RE = /\\([\\`"$])/g;
 
 function isSubstWordCharCode(code: number): boolean {
   return (code >= 97 && code <= 122) || (code >= 65 && code <= 90) || (code >= 48 && code <= 57) || code === 95;
-}
-
-export function unescapeDoubleQuotedInner(raw: string): string {
-  if (!raw.includes('\\')) return raw;
-  return raw.replace(UNESCAPE_DQ_LINE_CONT_RE, '').replace(UNESCAPE_DQ_CHAR_RE, '$1');
-}
-
-export function stripPwshNonDelimBacktickEscapes(text: string): string {
-  return text.includes('`') ? text.replace(PWSH_NON_DELIM_BACKTICK_ESC_RE, '$1') : text;
 }
 
 export function findDoubleQuotedBacktickEnd(inner: string, contentStart: number): number {
@@ -121,41 +60,6 @@ export function findDoubleQuotedBacktickEnd(inner: string, contentStart: number)
     if (esc) { esc = false; continue; }
     if (ch === '\\') { esc = true; continue; }
     if (ch === '`') return i;
-  }
-  return inner.length;
-}
-
-/** [INTENT]: Scan to the closing parenthesis of a PowerShell $(...) subexpression. */
-export function findPwshDoubleQuotedParenSubstEnd(inner: string, contentStart: number, nestDepth = 0): number {
-  let depth = 1;
-  let quote = '';
-  for (let i = contentStart; i < inner.length; i++) {
-    const ch = inner.charAt(i);
-    if (quote === "'") {
-      if (ch === "'") { if (inner[i + 1] === "'") i++; else quote = ''; }
-      continue;
-    }
-    if (quote === '"') {
-      if (ch === '`') { i++; continue; }
-      if (ch === '"' && inner[i + 1] === '"') { i++; continue; }
-      if (ch === '$' && inner[i + 1] === '(' && nestDepth < 8) i = findPwshDoubleQuotedParenSubstEnd(inner, i + 2, nestDepth + 1);
-      else if (ch === '"') quote = '';
-      continue;
-    }
-    if (ch === '`') { i++; continue; }
-    if (ch === "'" || ch === '"') { quote = ch; continue; }
-    if (ch === '<' && inner[i + 1] === '#' && (i === contentStart || isPwshCommentBoundaryChar(inner[i - 1]))) {
-      i = findPwshBlockCommentEnd(inner, i) - 1;
-      continue;
-    }
-    if (ch === '#' && (i === contentStart || isPwshCommentBoundaryChar(inner[i - 1]))) {
-      const nl = inner.indexOf('\n', i + 1);
-      if (nl === -1) return inner.length;
-      i = nl;
-      continue;
-    }
-    if (ch === '(') depth++;
-    else if (ch === ')') { depth--; if (depth === 0) return i; }
   }
   return inner.length;
 }
@@ -198,11 +102,11 @@ export function stepSubstCaseChar(
     }
     let wordEnd = i + 1;
     while (wordEnd < text.length && isSubstWordCharCode(text.charCodeAt(wordEnd))) wordEnd++;
-    const word = text.slice(i, wordEnd);
     const hasWordBounds = wordEnd - i <= 5
       && (i === contentStart || POSIX_SUBST_WORD_DELIM_RE.test(text[i - 1] ?? ''))
       && (wordEnd === text.length || POSIX_SUBST_WORD_DELIM_RE.test(text[wordEnd] ?? ''));
     if (state.atCmdStart && hasWordBounds) {
+      const word = text.slice(i, wordEnd);
       if (word === 'case') { state.caseStack = [{ depth: state.parenDepth + 1, state: 'header-init' }]; state.atCmdStart = false; }
       else state.atCmdStart = CASE_CMD_START_KW.has(word);
     } else {
@@ -260,6 +164,7 @@ function stepCaseWord(
   return { nextIdx: wordEnd - 1, nextAtCmdStart };
 }
 
+// [BOUNDARY]: Stops recursing into nested $(...)/${...} at nestDepth >= 8 to bound scan depth.
 export function findDoubleQuotedParamSubstEnd(
   inner: string,
   contentStart: number,
@@ -299,6 +204,84 @@ export function findDoubleQuotedParamSubstEnd(
   return inner.length;
 }
 
+function consumeSubstPendingHeredocs(
+  inner: string,
+  startPos: number,
+  pendingHd: { delim: string; stripTabs: boolean }[],
+): number {
+  let pos = startPos;
+  for (const hd of pendingHd) {
+    while (pos < inner.length) {
+      const nl = inner.indexOf('\n', pos);
+      const rawEnd = nl === -1 ? inner.length : nl;
+      const lineEnd = rawEnd > pos && inner[rawEnd - 1] === '\r' ? rawEnd - 1 : rawEnd;
+      let ts = pos;
+      if (hd.stripTabs) while (ts < lineEnd && inner.charCodeAt(ts) === 9) ts++;
+      pos = nl === -1 ? inner.length : nl + 1;
+      if (lineEnd - ts === hd.delim.length && inner.startsWith(hd.delim, ts)) break;
+    }
+  }
+  pendingHd.length = 0;
+  return pos;
+}
+
+const SUBST_HEREDOC_DELIM_RE = /[\s;|&()<>]/;
+
+function readSubstHeredocEntry(inner: string, startIdx: number): { delim: string; stripTabs: boolean; nextIdx: number } {
+  const stripTabs = inner[startIdx + 2] === '-';
+  let k = startIdx + (stripTabs ? 3 : 2);
+  while (k < inner.length && (inner[k] === ' ' || inner[k] === '\t')) k++;
+  let delim = '';
+  while (k < inner.length && !SUBST_HEREDOC_DELIM_RE.test(inner.charAt(k))) {
+    const dc = inner.charAt(k);
+    if (dc === '\\' && k + 1 < inner.length) { delim += inner.charAt(k + 1); k += 2; continue; }
+    if (dc === "'" || dc === '"') {
+      const cl = inner.indexOf(dc, k + 1);
+      delim += inner.slice(k + 1, cl === -1 ? inner.length : cl);
+      k = cl === -1 ? inner.length : cl + 1;
+      continue;
+    }
+    delim += dc; k++;
+  }
+  return { delim, stripTabs, nextIdx: k - 1 };
+}
+
+const ARITH_STEP_NONE = Object.freeze({ action: 'none' as const });
+const ARITH_STEP_CONTINUE = Object.freeze({ action: 'continue' as const });
+
+function stepSubstArithParen(
+  inner: string,
+  i: number,
+  ch: string,
+  arithParenStack: number[],
+  caseState: SubstCaseState,
+): { readonly action: 'none' | 'continue' | 'close'; readonly nextIdx?: number } {
+  if (ch === '(' && inner[i + 1] === '(') {
+    if (!(arithParenStack.length > 0 || caseState.atCmdStart || (i > 0 && inner[i - 1] === '$'))) return ARITH_STEP_NONE;
+    arithParenStack.push(0);
+    caseState.parenDepth += 2;
+    return { action: 'continue', nextIdx: i + 1 };
+  }
+  if (arithParenStack.length === 0) return ARITH_STEP_NONE;
+  const topIdx = arithParenStack.length - 1;
+  const topDepth = arithParenStack[topIdx] ?? 0;
+  if (ch === '(') { arithParenStack[topIdx] = topDepth + 1; caseState.parenDepth++; return ARITH_STEP_CONTINUE; }
+  if (ch === ')' && inner[i + 1] === ')' && topDepth === 0) {
+    arithParenStack.pop();
+    if (caseState.parenDepth <= 1) return { action: 'close', nextIdx: i + 1 };
+    caseState.parenDepth -= 2;
+    return { action: 'continue', nextIdx: i + 1 };
+  }
+  if (ch === ')') {
+    if (topDepth > 0) arithParenStack[topIdx] = topDepth - 1;
+    else arithParenStack.pop();
+    if (caseState.parenDepth > 0) caseState.parenDepth--;
+    return ARITH_STEP_CONTINUE;
+  }
+  return ARITH_STEP_NONE;
+}
+
+// [BOUNDARY]: Stops recursing into nested $(...)/${...} at nestDepth >= 8 to bound scan depth.
 export function findDoubleQuotedParenSubstEnd(
   inner: string,
   contentStart: number,
@@ -306,13 +289,20 @@ export function findDoubleQuotedParenSubstEnd(
   isPwsh = false,
 ): number {
   if (isPwsh) return findPwshDoubleQuotedParenSubstEnd(inner, contentStart, nestDepth);
-  let depth = 1;
+  const caseState: SubstCaseState = { parenDepth: 0, atCmdStart: true, caseStack: null };
+  // [INTENT]: Track arithmetic `(( ... ))` frames with per-frame inner-paren depth so nested `(1 + (2))` never closes early and `<<` bitshifts never open heredocs.
+  const isArithStart = contentStart >= 2 && inner[contentStart - 1] === '(' && inner[contentStart - 2] === '$' && inner[contentStart] === '(';
+  const arithParenStack: number[] = isArithStart ? [0] : [];
+  if (isArithStart) caseState.parenDepth = 1;
   let quote = '';
   let inAnsiC = false;
   let esc = false;
-  let atCmdStart = true;
-  let caseStack: CaseFrame[] | null = null;
-  for (let i = contentStart; i < inner.length; i++) {
+  const pendingHd: { delim: string; stripTabs: boolean }[] = [];
+  const markHeaderSub = (): void => {
+    const top = caseState.caseStack !== null ? caseState.caseStack[caseState.caseStack.length - 1] : undefined;
+    if (top !== undefined && top.depth === caseState.parenDepth + 1 && top.state === 'header-init') top.state = 'header-sub';
+  };
+  for (let i = isArithStart ? contentStart + 1 : contentStart; i < inner.length; i++) {
     const ch = inner.charAt(i);
     if (esc) { esc = false; continue; }
     if (quote === "'") {
@@ -328,82 +318,118 @@ export function findDoubleQuotedParenSubstEnd(
       else if (ch === '"') quote = '';
       continue;
     }
-    const topCase = caseStack !== null ? caseStack[caseStack.length - 1] : undefined;
-    const atTopCase = topCase !== undefined && topCase.depth === depth;
-    if (ch === '\\') { if (atTopCase && topCase.state === 'header-init') topCase.state = 'header-sub'; atCmdStart = false; esc = true; continue; }
-    if (ch === '$' && inner[i + 1] === "'") { if (atTopCase && topCase.state === 'header-init') topCase.state = 'header-sub'; atCmdStart = false; quote = "'"; inAnsiC = true; i++; continue; }
-    if (ch === '$' && inner[i + 1] === '"') { if (atTopCase && topCase.state === 'header-init') topCase.state = 'header-sub'; atCmdStart = false; quote = '"'; i++; continue; }
-    if (ch === "'" || ch === '"') { if (atTopCase && topCase.state === 'header-init') topCase.state = 'header-sub'; atCmdStart = false; quote = ch; continue; }
-    if (ch === '`') { if (atTopCase && topCase.state === 'header-init') topCase.state = 'header-sub'; atCmdStart = false; i = findDoubleQuotedBacktickEnd(inner, i + 1); continue; }
+    if (ch === '\n' && pendingHd.length > 0) {
+      caseState.atCmdStart = true;
+      i = consumeSubstPendingHeredocs(inner, i + 1, pendingHd) - 1;
+      continue;
+    }
+    if (ch === '<' && inner[i + 1] === '<' && inner[i + 2] === '<') {
+      i += 2;
+      continue;
+    }
+    if (ch === '<' && inner[i + 1] === '<' && inner[i + 2] !== '<') {
+      if (arithParenStack.length > 0) { i += 1; continue; }
+      const hd = readSubstHeredocEntry(inner, i);
+      if (hd.delim.length > 0) { pendingHd.push({ delim: hd.delim, stripTabs: hd.stripTabs }); i = hd.nextIdx; continue; }
+    }
+    if (ch === '\\') { markHeaderSub(); caseState.atCmdStart = false; esc = true; continue; }
+    if (ch === '$' && inner[i + 1] === "'") { markHeaderSub(); caseState.atCmdStart = false; quote = "'"; inAnsiC = true; i++; continue; }
+    if (ch === '$' && inner[i + 1] === '"') { markHeaderSub(); caseState.atCmdStart = false; quote = '"'; i++; continue; }
+    if (ch === "'" || ch === '"') { markHeaderSub(); caseState.atCmdStart = false; quote = ch; continue; }
+    if (ch === '`') { markHeaderSub(); caseState.atCmdStart = false; i = findDoubleQuotedBacktickEnd(inner, i + 1); continue; }
     if (ch === '#' && (i === contentStart || COMMENT_BOUNDARY_PREV_RE.test(inner[i - 1] ?? ''))) {
       const nl = inner.indexOf('\n', i + 1);
       if (nl === -1) return inner.length;
-      atCmdStart = true; i = nl; continue;
+      caseState.atCmdStart = true; i = nl - 1; continue;
     }
-    if (ch === '$' && inner[i + 1] === '(' && nestDepth < 8) { if (atTopCase && topCase.state === 'header-init') topCase.state = 'header-sub'; atCmdStart = false; i = findDoubleQuotedParenSubstEnd(inner, i + 2, nestDepth + 1, false); continue; }
-    if (ch === '$' && inner[i + 1] === '{' && nestDepth < 8) { if (atTopCase && topCase.state === 'header-init') topCase.state = 'header-sub'; atCmdStart = false; i = findDoubleQuotedParamSubstEnd(inner, i + 2, nestDepth + 1, false); continue; }
-    if (ch === ' ' || ch === '\t' || ch === '\r') continue;
-    if (atTopCase && ch === ';' && topCase.state === 'body' && (inner[i + 1] === ';' || inner[i + 1] === '&')) {
-      topCase.state = 'pattern'; atCmdStart = true;
-      i += inner[i + 1] === ';' && inner[i + 2] === '&' ? 2 : 1;
-      continue;
+    if (ch === '$' && inner[i + 1] === '(' && nestDepth < 8) { markHeaderSub(); caseState.atCmdStart = false; i = findDoubleQuotedParenSubstEnd(inner, i + 2, nestDepth + 1, false); continue; }
+    if (ch === '$' && inner[i + 1] === '{' && nestDepth < 8) { markHeaderSub(); caseState.atCmdStart = false; i = findDoubleQuotedParamSubstEnd(inner, i + 2, nestDepth + 1, false); continue; }
+    if (ch === '(' || ch === ')') {
+      const arithStep = stepSubstArithParen(inner, i, ch, arithParenStack, caseState);
+      if (arithStep.action === 'close') return arithStep.nextIdx ?? i;
+      if (arithStep.action === 'continue') { if (arithStep.nextIdx !== undefined) i = arithStep.nextIdx; continue; }
     }
-    if (isSubstWordCharCode(inner.charCodeAt(i))) {
-      if (caseStack !== null) { const step = stepCaseWord(inner, contentStart, i, depth, caseStack, atCmdStart); i = step.nextIdx; atCmdStart = step.nextAtCmdStart; continue; }
-      let wordEnd = i + 1;
-      while (wordEnd < inner.length && isSubstWordCharCode(inner.charCodeAt(wordEnd))) wordEnd++;
-      if (atCmdStart && wordEnd - i <= 5 && (i === contentStart || POSIX_SUBST_WORD_DELIM_RE.test(inner[i - 1] ?? '')) && (wordEnd === inner.length || POSIX_SUBST_WORD_DELIM_RE.test(inner[wordEnd] ?? ''))) {
-        const word = inner.slice(i, wordEnd);
-        if (word === 'case') { caseStack = [{ depth, state: 'header-init' }]; atCmdStart = false; } else atCmdStart = CASE_CMD_START_KW.has(word);
-      } else { atCmdStart = false; }
-      i = wordEnd - 1; continue;
-    }
-    if (ch === '(') { if (atTopCase && topCase.state === 'pattern' && atCmdStart) { atCmdStart = false; continue; } depth++; atCmdStart = true; continue; }
-    if (ch === ')') {
-      if (atTopCase && topCase.state === 'pattern') { topCase.state = 'body'; atCmdStart = true; continue; }
-      depth--; if (depth === 0) return i; atCmdStart = false; continue;
-    }
-    if (ch === '!' && atCmdStart && (i + 1 === inner.length || POSIX_SUBST_WORD_DELIM_RE.test(inner[i + 1] ?? ''))) continue;
-    if (CASE_CMD_DELIM_RE.test(ch)) { atCmdStart = !(ch === '|' && atTopCase && topCase.state === 'pattern'); continue; }
-    if (atTopCase && topCase.state === 'header-init') topCase.state = 'header-sub';
-    atCmdStart = false;
+    const step = stepSubstCaseChar(inner, contentStart, i, caseState);
+    if (step.action === 'close') return i;
+    if (step.nextIdx !== undefined) i = step.nextIdx;
   }
   return inner.length;
 }
 
+// [INVARIANT]: Returns exclusive end offset (`closeQuote + 1`, or `body.length` if unclosed), unlike sibling delimiter scanners.
 export function findDoubleQuotedEndWithSubst(body: string, openQuoteIdx: number, isPwsh: boolean): number {
-  const nextQuote = body.indexOf('"', openQuoteIdx + 1);
-  if (nextQuote !== -1 && (!isPwsh || body.charCodeAt(nextQuote + 1) !== 34)) {
-    let specialIdx = -1;
+  const nextQuote = isPwsh ? -1 : body.indexOf('"', openQuoteIdx + 1);
+  let specialIdx = -1;
+  if (nextQuote !== -1) {
     for (let k = openQuoteIdx + 1; k < nextQuote; k++) {
       const code = body.charCodeAt(k);
-      if (code === 36 || code === 96 || (!isPwsh && code === 92)) {
+      if (code === 36 || code === 96 || code === 92) {
         specialIdx = k;
         break;
       }
     }
     if (specialIdx === -1) return nextQuote + 1;
   }
-  for (let i = openQuoteIdx + 1; i < body.length; i++) {
+  for (let i = specialIdx !== -1 ? specialIdx : openQuoteIdx + 1; i < body.length; i++) {
     const ch = body.charAt(i);
-    if (isPwsh && (ch === '`' || (ch === '"' && body[i + 1] === '"'))) { i++; continue; }
+    if (isPwsh && (ch === '`' || (isPwshDoubleQuote(ch) && isPwshDoubleQuote(body[i + 1])))) { i++; continue; }
     if (!isPwsh && ch === '\\') { i++; continue; }
     if (ch === '$' && body[i + 1] === '(') { i = findDoubleQuotedParenSubstEnd(body, i + 2, 0, isPwsh); continue; }
     if (!isPwsh && ch === '$' && body[i + 1] === '{') { i = findDoubleQuotedParamSubstEnd(body, i + 2, 0); continue; }
     if (!isPwsh && ch === '`') { i = findDoubleQuotedBacktickEnd(body, i + 1); continue; }
-    if (ch === '"') return i + 1;
+    if (isPwsh ? isPwshDoubleQuote(ch) : ch === '"') return i + 1;
   }
   return body.length;
 }
 
-/** [INTENT]: Extract unescaped $(...) and `...` command substitutions executed inside double-quoted shell spans. */
-export function extractDoubleQuotedCommandSubstitutions(inner: string, isPwsh = false): string[] {
+function findPwshSingleQuoteClose(inner: string, start: number): number {
+  let j = start;
+  while (j < inner.length) {
+    if (isPwshSingleQuote(inner.charAt(j))) {
+      if (isPwshSingleQuote(inner.charAt(j + 1))) { j += 2; continue; }
+      return j;
+    }
+    j++;
+  }
+  return inner.length;
+}
+
+function consumePwshHereStringForSubst(inner: string, i: number, results: string[]): number | null {
+  const hs = scanPwshHereString(inner, i);
+  if (hs === null) return null;
+  if (hs.isDouble) {
+    const hsBody = inner.slice(hs.innerStart, hs.innerEnd);
+    for (const sub of extractDoubleQuotedCommandSubstitutions(hsBody, true, false)) results.push(sub);
+  }
+  return hs.endIdx - 1;
+}
+
+/** [INTENT]: Extract unescaped $(...) and `...` command substitutions executed inside double-quoted or unquoted shell spans. */
+export function extractDoubleQuotedCommandSubstitutions(inner: string, isPwsh = false, respectSingleQuotes = false): string[] {
   if (!inner.includes('$(') && (isPwsh || !inner.includes('`'))) return [];
   const results: string[] = [];
+  let inDoubleQuotes = false;
   for (let i = 0; i < inner.length; i++) {
     const ch = inner.charAt(i);
     if (ch === (isPwsh ? '`' : '\\')) { i++; continue; }
-    if (isPwsh && ch === '"' && inner[i + 1] === '"') { i++; continue; }
+    if (isPwsh && isPwshDoubleQuote(ch) && isPwshDoubleQuote(inner[i + 1])) { i++; continue; }
+    if (respectSingleQuotes && (isPwsh ? isPwshDoubleQuote(ch) : ch === '"')) {
+      inDoubleQuotes = !inDoubleQuotes;
+      continue;
+    }
+    if (respectSingleQuotes && !isPwsh && !inDoubleQuotes && ch === '$' && inner[i + 1] === "'") {
+      i = findAnsiCSingleQuoteClose(inner, i + 2);
+      continue;
+    }
+    if (respectSingleQuotes && !inDoubleQuotes && isPwsh && ch === '@') {
+      const endIdx = consumePwshHereStringForSubst(inner, i, results);
+      if (endIdx !== null) { i = endIdx; continue; }
+    }
+    if (respectSingleQuotes && !inDoubleQuotes && (isPwsh ? isPwshSingleQuote(ch) : ch === "'")) {
+      if (isPwsh) i = findPwshSingleQuoteClose(inner, i + 1);
+      else { const q = inner.indexOf("'", i + 1); i = q === -1 ? inner.length : q; }
+      continue;
+    }
     if (ch === '$' && inner[i + 1] === '(') {
       const end = findDoubleQuotedParenSubstEnd(inner, i + 2, 0, isPwsh);
       const sub = inner.slice(i + 2, end).trim();
@@ -413,7 +439,8 @@ export function extractDoubleQuotedCommandSubstitutions(inner: string, isPwsh = 
     }
     if (!isPwsh && ch === '`') {
       const end = findDoubleQuotedBacktickEnd(inner, i + 1);
-      const sub = inner.slice(i + 1, end).replace(/\\([\\`"$])/g, '$1').trim();
+      const rawSub = inner.slice(i + 1, end);
+      const sub = (rawSub.includes('\\') ? rawSub.replace(BACKTICK_UNESCAPE_RE, '$1') : rawSub).trim();
       if (sub.length > 0) results.push(sub);
       i = end;
     }

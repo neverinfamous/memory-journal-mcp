@@ -66,6 +66,7 @@ export const SHELL_BODY_CONTROL_PREFIXES: ReadonlySet<string> = new Set(['if', '
 export const SHELL_BODY_REDIR_RE = /^(?:[0-9]+|&)?(?:>>?|<>|<&|>&|<<<?|<(?!\())\S*$/;
 export const SHELL_BODY_BARE_REDIR_RE = /^(?:[0-9]+|&)?(?:>>?|<>|<&|>&|<<<?|<)$/;
 
+// [BOUNDARY]: Treats '<', '<<', '<<<', and '0<' as stdin redirection while ignoring '<(' process substitutions and non-zero fd prefixes.
 export function hasStdinRedirection(seg: string): boolean {
   if (!seg.includes('<')) return false;
   for (let idx = seg.indexOf('<'); idx !== -1; idx = seg.indexOf('<', idx + 1)) {
@@ -76,7 +77,7 @@ export function hasStdinRedirection(seg: string): boolean {
     const hasDigits = d < idx - 1;
     const prevCh = d >= 0 ? (seg[d] ?? '') : '';
     const isFdBoundary = d < 0 || prevCh === ' ' || prevCh === '\t' || prevCh === '\n' || prevCh === ';' || prevCh === '|' || prevCh === '&' || prevCh === '(';
-    if (hasDigits && isFdBoundary && seg.slice(d + 1, idx) !== '0') continue;
+    if (hasDigits && isFdBoundary && Number(seg.slice(d + 1, idx)) !== 0) continue;
     return true;
   }
   return false;
@@ -211,7 +212,13 @@ function tryExpandWrapperTok(
   activeWrap: string, tok: string,
 ): { expanded: [string, string]; consumesNext: boolean; stop: boolean } | null {
   if (activeWrap === 'su') {
-    if (tok.startsWith('--command=') && tok.length > 10) return { expanded: ['--command', tok.slice(10)], consumesNext: false, stop: true };
+    const eqIdx = tok.indexOf('=');
+    if (eqIdx >= 4 && tok.startsWith('--') && eqIdx + 1 < tok.length) {
+      const head = tok.slice(0, eqIdx);
+      if ((head.startsWith('--co') && '--command'.startsWith(head)) || (head.startsWith('--se') && '--session-command'.startsWith(head))) {
+        return { expanded: [head.startsWith('--se') ? '--session-command' : '--command', tok.slice(eqIdx + 1)], consumesNext: false, stop: true };
+      }
+    }
     const suFlag = parseSuCommandShortFlag(tok);
     if (suFlag !== null && suFlag.attached.length > 0) return { expanded: ['-c', suFlag.attached], consumesNext: false, stop: true };
   } else if (activeWrap === 'env') {
@@ -223,6 +230,19 @@ function tryExpandWrapperTok(
   return null;
 }
 
+const WRAP_WIN_EXE_EXT_RE = /\.(?:exe|cmd|bat)$/i;
+
+function skipCommandControlOptions(tokens: readonly string[], startIdx: number, out: string[] | null): number {
+  let i = startIdx;
+  while (i + 1 < tokens.length) {
+    const opt = tokens[i + 1] ?? '';
+    if (opt === '--') { i++; out?.push(opt); break; }
+    if (opt.startsWith('-') && opt.length > 1) { i++; out?.push(opt); continue; }
+    break;
+  }
+  return i;
+}
+
 /**
  * [INTENT]: Expand attached `su -c...`/`--command=...` and `env -S...`/`--sp=...` wrapper flags
  * strictly within the active wrapper prefix before `--` or the inner command boundary.
@@ -232,6 +252,7 @@ export function expandAttachedWrapperTokens(tokens: readonly string[]): readonly
   let activeWrap: string | null = null;
   let skipNextVal = false;
   let skippedWrapPos = false;
+  let sawPid = false;
   let stoppedAtInner = false;
   for (let i = 0; i < tokens.length; i++) {
     const tok = tokens[i] ?? '';
@@ -239,15 +260,28 @@ export function expandAttachedWrapperTokens(tokens: readonly string[]): readonly
     if (activeWrap !== null) {
       const hit = tryExpandWrapperTok(activeWrap, tok);
       if (hit !== null) { out ??= tokens.slice(0, i); out.push(hit.expanded[0], hit.expanded[1]); stoppedAtInner = hit.stop; continue; }
-      if (tok === '--') { out?.push(tok); stoppedAtInner = true; continue; }
-      if (activeWrap === 'su' && (tok === '-c' || tok === '--command' || parseSuCommandShortFlag(tok)?.attached === '')) {
-        out?.push(tok); skipNextVal = true; stoppedAtInner = true; continue;
+      if (tok === '--') {
+        const nextIdx = resolveWrapperDoubleDashIndex(activeWrap, tokens, i, skippedWrapPos, sawPid);
+        out?.push(...tokens.slice(i, Math.min(nextIdx, tokens.length)));
+        i = nextIdx - 1;
+        activeWrap = null;
+        skippedWrapPos = false;
+        sawPid = false;
+        continue;
       }
+      const isSuCmdFlag = activeWrap === 'su' && (
+        tok === '-c' || parseSuCommandShortFlag(tok)?.attached === ''
+        || (tok.startsWith('--') && !tok.includes('=') && ((tok.startsWith('--co') && '--command'.startsWith(tok)) || (tok.startsWith('--se') && '--session-command'.startsWith(tok))))
+      );
+      if (isSuCmdFlag) { out?.push(tok); skipNextVal = true; stoppedAtInner = true; continue; }
       const envOpt = activeWrap === 'env' ? parseEnvSplitFlagArg(tok) : null;
       if (envOpt !== null && envOpt.attached.length === 0) {
         out?.push(tok); skipNextVal = !envOpt.hasEq; if (!envOpt.hasEq) stoppedAtInner = true; continue;
       }
       if (tok.startsWith('-')) {
+        const tsFlag = activeWrap === 'taskset' ? classifyTasksetFlag(tok) : 'none';
+        if (tsFlag === 'pid' || (activeWrap === 'chrt' && (tok === '-p' || tok === '--pid'))) sawPid = true;
+        else if (tsFlag === 'cpu-attached') { skippedWrapPos = true; out?.push(tok); continue; }
         const valFlags = SYSTEM_WRAPPER_VALUE_FLAGS[activeWrap];
         const lookupTok = activeWrap === 'wsl' ? tok.toLowerCase() : tok;
         if (!tok.includes('=') && (valFlags?.has(lookupTok) === true || isWrapperConsumingShortCluster(activeWrap, tok))) skipNextVal = true;
@@ -257,11 +291,20 @@ export function expandAttachedWrapperTokens(tokens: readonly string[]): readonly
     out?.push(tok);
     if (ENV_ASSIGN_RE.test(tok)) continue;
     const base = wrapperBase(tok);
-    const noExt = base.replace(/\.(?:exe|cmd|bat)$/i, '');
-    if (SYSTEM_WRAPPER_CHAIN_SET.has(base)) { activeWrap = SYSTEM_WRAPPER_VALUE_FLAGS[base] !== undefined ? base : noExt; skippedWrapPos = false; }
-    else if (activeWrap !== null && !skippedWrapPos && WRAP_POS_OPERAND_BASES.has(activeWrap)) { skippedWrapPos = true; }
-    else if (activeWrap !== null) { stoppedAtInner = true; }
-    else { stoppedAtInner = true; }
+    if (SYSTEM_WRAPPER_CHAIN_SET.has(base)) {
+      const noExt = SYSTEM_WRAPPER_VALUE_FLAGS[base] !== undefined ? base : (base.includes('.') ? base.replace(WRAP_WIN_EXE_EXT_RE, '') : base);
+      activeWrap = noExt;
+      skippedWrapPos = false;
+      sawPid = false;
+    } else if (activeWrap === null && SHELL_BODY_CONTROL_PREFIXES.has(base)) {
+      if (base === 'command' || base === 'builtin') i = skipCommandControlOptions(tokens, i, out);
+    } else if (activeWrap === null && SHELL_BODY_REDIR_RE.test(tok)) {
+      if (SHELL_BODY_BARE_REDIR_RE.test(tok)) skipNextVal = true;
+    } else if (activeWrap !== null && !skippedWrapPos && WRAP_POS_OPERAND_BASES.has(activeWrap) && (activeWrap === 'timeout' || !sawPid)) {
+      skippedWrapPos = true;
+    } else {
+      stoppedAtInner = true;
+    }
   }
   return out ?? tokens;
 }
@@ -339,7 +382,7 @@ export function isUnescapedDollarSuffix(text: string): boolean {
 }
 
 const SPACES_256 = ' '.repeat(256);
-const SHELL_ARG_META_RE = /[\s"'`|&;<>()$]/;
+const SHELL_ARG_META_RE = /[\s"'`|&;<>()$\\*?[\]{}~#!]/;
 const QUOTE_SINGLE_ESC_RE = /'/g;
 
 export function makeSpaces(n: number): string {
@@ -358,6 +401,7 @@ function isEscapedDelimAt(body: string, i: number, start: number, isPwsh: boolea
   return count % 2 === 1;
 }
 
+// [INVARIANT]: Scans backward tracking parenDepth and unmatchedCloseIdx so balanced substitutions do not reset segment state while unmatched parens do.
 export function scanLastPlainSegmentDelim(body: string, start: number, end: number, isPwsh = false): number {
   let parenDepth = 0;
   let unmatchedCloseIdx = -1;

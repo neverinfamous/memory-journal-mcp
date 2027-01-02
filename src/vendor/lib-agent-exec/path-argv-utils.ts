@@ -104,7 +104,7 @@ function hasInlineEvalFlag(args: readonly string[], skip: ReadonlySet<number>, i
   for (let i = 0; i < args.length; i++) {
     const a = args[i];
     if (a === undefined || a === '--') return false;
-    if (isInlineEvalFlagToken(interpBase, a) || (checkCwd && !skip.has(i) && (a === '--cwd' || a.startsWith('--cwd=')))) return true;
+    if (!skip.has(i) && (isInlineEvalFlagToken(interpBase, a) || (checkCwd && (a === '--cwd' || a.startsWith('--cwd='))))) return true;
     if (!a.startsWith('-') && !skip.has(i)) return false;
   }
   return false;
@@ -120,6 +120,11 @@ export function skipBunPositionals(args: string[], skip: Set<number>): boolean {
   if (BUN_PKG_SUBCOMMANDS.has(subcommand)) return true;
   if (BUN_SUBCOMMANDS.has(subcommand)) {
     skip.add(firstPositionalIdx);
+    for (let i = firstPositionalIdx + 1; i < args.length; i++) {
+      const a = args[i];
+      if (a === undefined || a === '--') break;
+      if (a === '--cwd' || a.startsWith('--cwd=')) return true;
+    }
     if (subcommand === 'run' && skipBunRunArgs(args, skip, firstPositionalIdx)) return true;
     if (subcommand === 'x' || subcommand === 'exec') {
       const pkgIdx = args.findIndex((item, idx) => idx > firstPositionalIdx && !skip.has(idx) && !item.startsWith('-'));
@@ -265,6 +270,7 @@ export function shouldSkipArg(arg: string | undefined): boolean {
   if (arg === undefined || arg.length === 0 || arg.startsWith('-')) return true;
   const trimmed = arg.trim();
   const unquoted = stripEdgeQuotes(trimmed);
+  if (unquoted.trim().length === 0) return true;
   if (trimmed.startsWith('!') || ((trimmed.startsWith("'") || trimmed.startsWith('"')) && trimmed.charCodeAt(1) === 33)) return true;
   if (unquoted === '~' || unquoted.startsWith('~/')) return true;
   if (process.platform === 'win32' && unquoted.startsWith('/') && (unquoted.length < 6 || !WSL_DRIVE_MNT_RE.test(unquoted))) return true;

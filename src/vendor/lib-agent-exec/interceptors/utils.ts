@@ -154,8 +154,9 @@ const JS_PRE_EVAL_VALUE_FLAGS: ReadonlySet<string> = new Set([
 const PY_PRE_EVAL_VALUE_FLAGS: ReadonlySet<string> = new Set([
   '-W', '-X', '--check-hash-based-pycs',
 ]);
-const PY_SHORT_C_EXACT_RE = /^-[a-bd-oq-zA-BD-OQ-Z]*c$/;
-const PY_SHORT_C_ATTACHED_RE = /^-[a-bd-oq-zA-BD-OQ-Z]*c/;
+const PY_SHORT_C_EXACT_RE = /^-[a-bd-ln-oq-zA-BD-VYZ]*c$/;
+const PY_SHORT_C_ATTACHED_RE = /^-[a-bd-ln-oq-zA-BD-VYZ]*c/;
+const PY_SHORT_M_RE = /^-[a-bd-ln-oq-zA-BD-VYZ]*m/;
 
 /**
  * [INTENT]: Exclude inline code bodies (`-e`/`--eval`/`-p`/`--print`, Python `-c`/`--command`) and rewritten temp script paths from
@@ -200,6 +201,11 @@ export function stripInlineCodeArgs(cmdBasename: string, args: readonly string[]
         filtered ??= args.slice(0, i);
         continue;
       }
+      if (activeInterp === 'py' && (key === '-m' || PY_SHORT_M_RE.test(key))) {
+        activeInterp = null;
+        filtered?.push(a);
+        continue;
+      }
       if (!key.startsWith('--') && key.length > 2) {
         if ((activeInterp === 'js' && (key === '-pe' || key === '-ep')) || (activeInterp === 'py' && PY_SHORT_C_EXACT_RE.test(key))) {
           filtered ??= args.slice(0, i);
@@ -237,34 +243,7 @@ const BUN_PRE_SUBCMD_VALUE_FLAGS: ReadonlySet<string> = new Set([
 
 /** [INTENT]: Collect jq `-L`/`--library-path` arguments before `--` so Linux library dirs still route jq to WSL2 on Windows. */
 export function collectJqLibraryPaths(args: readonly string[]): string[] {
-  const libs: string[] = [];
-  for (let i = 0; i < args.length; i++) {
-    const a = args[i];
-    if (a === undefined || a === '--') break;
-    if (JQ_TWO_ARG_FLAGS.has(a)) { i += 2; continue; }
-    if (a === '--indent' || a === '-f' || a === '--from-file') { i++; continue; }
-    if (a === '-L' || a === '--library-path') {
-      const next = args[i + 1];
-      if (next !== undefined) libs.push(next);
-      i++;
-      continue;
-    }
-    if (a.startsWith('--library-path=')) { libs.push(a.slice('--library-path='.length)); continue; }
-    if (a.startsWith('--')) continue;
-    const fIdx = a.indexOf('f');
-    const lIdx = a.indexOf('L');
-    if (JQ_SHORT_F_EXACT_RE.test(a) && (lIdx === -1 || fIdx < lIdx)) { i++; continue; }
-    if (JQ_SHORT_L_EXACT_RE.test(a) && (fIdx === -1 || lIdx < fIdx)) {
-      const next = args[i + 1];
-      if (next !== undefined) libs.push(next);
-      i++;
-      continue;
-    }
-    if (JQ_SHORT_L_ATTACHED_RE.test(a) && lIdx !== -1 && (fIdx === -1 || lIdx < fIdx) && lIdx + 1 < a.length) {
-      libs.push(a.slice(lIdx + 1));
-    }
-  }
-  return libs;
+  return scanJqExternalFlags(args).libraryPaths;
 }
 
 export interface PmConsumingOptions {
@@ -366,12 +345,15 @@ const XARGS_REQ_VALUE_LONG_FLAGS = new Set([
 const XARGS_SHORT_STOP_CHARS: ReadonlySet<string> = new Set(['a', 'd', 'E', 'I', 'i', 'L', 'l', 'n', 'e', 'P', 'R', 'S', 's']);
 const XARGS_SHORT_NEXT_CHARS: ReadonlySet<string> = new Set(['a', 'd', 'E', 'I', 'L', 'n', 'P', 'R', 'S', 's']);
 
-/** [INTENT]: Check whether `xargs` reads items from an explicit `-a`/`--arg-file` option before `--` or the subcommand. */
-export function hasXargsArgFile(args: readonly string[]): boolean {
+function scanXargsFlags(
+  args: readonly string[],
+  matchLong: (arg: string) => boolean,
+  matchShort: (ch: string) => boolean,
+): boolean {
   for (let i = 0; i < args.length; i++) {
     const a = args[i];
     if (a === undefined || a === '--' || a === '-' || !a.startsWith('-')) break;
-    if (a === '--arg-file' || a.startsWith('--arg-file=')) return true;
+    if (matchLong(a)) return true;
     if (a.startsWith('--')) {
       if (!a.includes('=') && XARGS_REQ_VALUE_LONG_FLAGS.has(a)) i++;
       continue;
@@ -380,7 +362,7 @@ export function hasXargsArgFile(args: readonly string[]): boolean {
     let consumesNext = false;
     for (let k = 0; k < shortBody.length; k++) {
       const ch = shortBody[k];
-      if (ch === 'a') return true;
+      if (ch !== undefined && matchShort(ch)) return true;
       if (ch !== undefined && XARGS_SHORT_STOP_CHARS.has(ch)) {
         consumesNext = k === shortBody.length - 1 && XARGS_SHORT_NEXT_CHARS.has(ch);
         break;
@@ -389,33 +371,27 @@ export function hasXargsArgFile(args: readonly string[]): boolean {
     if (consumesNext) i++;
   }
   return false;
+}
+
+/** [INTENT]: Check whether `xargs` reads items from an explicit `-a`/`--arg-file` option before `--` or the subcommand. */
+export function hasXargsArgFile(args: readonly string[]): boolean {
+  return scanXargsFlags(
+    args,
+    (a) => a === '--arg-file' || a.startsWith('--arg-file='),
+    (ch) => ch === 'a',
+  );
 }
 
 export function hasXargsHelpOrVersionFlag(args: readonly string[]): boolean {
-  for (let i = 0; i < args.length; i++) {
-    const a = args[i];
-    if (a === undefined || a === '--' || a === '-' || !a.startsWith('-')) break;
-    if (a === '--help' || a === '--version') return true;
-    if (a.startsWith('--')) {
-      if (!a.includes('=') && XARGS_REQ_VALUE_LONG_FLAGS.has(a)) i++;
-      continue;
-    }
-    const shortBody = a.slice(1);
-    let consumesNext = false;
-    for (let k = 0; k < shortBody.length; k++) {
-      const ch = shortBody[k];
-      if (ch !== undefined && XARGS_SHORT_STOP_CHARS.has(ch)) {
-        consumesNext = k === shortBody.length - 1 && XARGS_SHORT_NEXT_CHARS.has(ch);
-        break;
-      }
-    }
-    if (consumesNext) i++;
-  }
-  return false;
+  return scanXargsFlags(
+    args,
+    (a) => a === '--help' || a === '--version',
+    () => false,
+  );
 }
 
 // [INVARIANT]: Reject non-ASCII-alpha clusters; only a terminal 'f' (102) or 'L' (76) consumes args[i + 1] because an earlier 'f'/'L' captures the rest of the token as an attached operand.
-function isJqShortValueFlagCluster(arg: string): boolean {
+export function isJqShortValueFlagCluster(arg: string): boolean {
   if (arg.length <= 2 || !arg.startsWith('-') || arg.startsWith('--')) return false;
   for (let k = 1; k < arg.length; k++) {
     const code = arg.charCodeAt(k);
@@ -436,3 +412,23 @@ export function findJqDoubleDashIndex(args: readonly string[]): number {
 }
 
 export { hasSshKeygenNonInteractiveFlags } from './repl-db-ssh-parsers.js';
+
+let activeInterceptorExitHandler: (() => never) | undefined;
+
+/** [INTENT]: Scope a fatal exit handler (`CliExitError` thrower) across `buildCommand` so blocked guards flush telemetry before exiting. */
+export function runWithInterceptorExitHandler<T>(handler: (() => never) | undefined, fn: () => T): T {
+  if (handler === undefined) return fn();
+  const prev = activeInterceptorExitHandler;
+  activeInterceptorExitHandler = handler;
+  try {
+    return fn();
+  } finally {
+    activeInterceptorExitHandler = prev;
+  }
+}
+
+/** [SIDE-EFFECT]: Invokes the scoped `onSilentExit` handler (`CliExitError`) when active, else terminates via `process.exit(code)`. */
+export function exitBlockedInterceptor(code = 1): never {
+  if (activeInterceptorExitHandler !== undefined) activeInterceptorExitHandler();
+  process.exit(code);
+}

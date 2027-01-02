@@ -12,20 +12,81 @@ import {
   tryRealpathNative,
 } from './commit-bundle-freshness.js';
 import { hasUnsafeWin32PathSyntax } from './path-safety.js';
+import { sanitizeBannerToken } from './ansi.js';
 
-export { resolveFreshCompiledCommitBundle };
+import {
+  isCommitUseSourceEnabled,
+  isCanonicalAgentExecPath,
+  normalizeStandaloneCommitEntrypointArgs,
+} from './commit-entrypoint-resolver.js';
+
+export {
+  isCommitUseSourceEnabled,
+  isCanonicalAgentExecPath,
+  normalizeStandaloneCommitEntrypointArgs,
+  resolveFreshCompiledCommitBundle,
+};
 
 const AGENT_SCRIPT_REF_RE = /^(?:(?:\.[\\/])?\.agents|.*[\\/]\.agents)[\\/]scripts[\\/]([a-zA-Z0-9_.-]+\.(?:ts|js|mjs))$/;
 const TSX_COMMIT_SCRIPT_RE = /^(?:pnpm(?:\s+exec)?\s+|bun(?:x)?\s+|npx\s+|node\s+\S*?)?\b(?:tsx|cli\.mjs)\s+['"]?(?:\.[\\/])?scripts[\\/]commit\.ts['"]?\s*$/i;
 const MAX_PACKAGE_JSON_BYTES = 1 * 1024 * 1024;
 
-export function isCommitUseSourceEnabled(payloadEnv?: Record<string, string | undefined>): boolean {
-  const raw = payloadEnv?.['COMMIT_USE_SOURCE'] ?? process.env['COMMIT_USE_SOURCE'];
-  return raw !== undefined && raw.trim().length > 0 && raw.trim() !== '0';
+function buildBundledScriptCandidates(
+  thisDir: string,
+  scriptName: string,
+  payloadEnv?: Record<string, string | undefined>,
+): string[] {
+  const bundledScriptsDir = path.resolve(thisDir, '..');
+  const distScriptsDir = path.resolve(thisDir, '..', '..', 'scripts');
+  return [
+    path.join(bundledScriptsDir, scriptName),
+    path.join(distScriptsDir, scriptName),
+    ...(scriptName === 'get-git-history-json.ts'
+      ? (() => {
+          const rawUseSource = payloadEnv?.['GIT_HISTORY_USE_SOURCE'] ?? process.env['GIT_HISTORY_USE_SOURCE'];
+          const useSource = rawUseSource !== undefined && rawUseSource.trim().length > 0 && rawUseSource.trim() !== '0';
+          return useSource
+            ? [
+                path.resolve(thisDir, '..', '..', 'lib-git-history', 'bin', 'get-git-history-json.ts'),
+                path.resolve(thisDir, '..', 'lib-git-history', 'bin', 'get-git-history-json.ts'),
+              ]
+            : [
+                path.resolve(thisDir, '..', '..', 'lib-git-history', 'dist', 'get-git-history-json.js'),
+                path.resolve(thisDir, '..', 'lib-git-history', 'dist', 'get-git-history-json.js'),
+                path.resolve(thisDir, '..', '..', 'lib-git-history', 'bin', 'get-git-history-json.ts'),
+                path.resolve(thisDir, '..', 'lib-git-history', 'bin', 'get-git-history-json.ts'),
+              ];
+        })()
+      : []),
+    ...(scriptName === 'commit.ts'
+      ? [
+          ...(isCommitUseSourceEnabled(payloadEnv)
+            ? [
+                path.resolve(thisDir, '..', '..', 'commit', 'bin', 'commit.ts'),
+                path.resolve(thisDir, '..', 'commit', 'bin', 'commit.ts'),
+                path.resolve(thisDir, '..', '..', 'commit', 'dist', 'commit.js'),
+                path.resolve(thisDir, '..', 'commit', 'dist', 'commit.js'),
+              ]
+            : [
+                path.resolve(thisDir, '..', '..', 'commit', 'dist', 'commit.js'),
+                path.resolve(thisDir, '..', 'commit', 'dist', 'commit.js'),
+                path.resolve(thisDir, '..', '..', 'commit', 'bin', 'commit.ts'),
+                path.resolve(thisDir, '..', 'commit', 'bin', 'commit.ts'),
+              ]),
+          path.join(bundledScriptsDir, 'commit', 'commit.ts'),
+          path.join(bundledScriptsDir, 'commit', 'commit.js'),
+          path.join(distScriptsDir, 'commit', 'commit.ts'),
+          path.join(distScriptsDir, 'commit', 'commit.js'),
+        ]
+      : []),
+  ];
 }
 
 // [BOUNDARY]: Env overrides require absolute, NUL-free, Win32-safe, non-symlink .ts/.js paths; bundled candidates require non-symlink dirs and real-root containment.
-function resolveBundledOrEnvScript(scriptName: string): string | null {
+function resolveBundledOrEnvScript(
+  scriptName: string,
+  payloadEnv?: Record<string, string | undefined>,
+): string | null {
   const envOverrideKey =
     scriptName === 'get-git-history-json.ts'
       ? 'AGENT_EXEC_GIT_HISTORY_SCRIPT'
@@ -49,39 +110,7 @@ function resolveBundledOrEnvScript(scriptName: string): string | null {
   }
 
   const thisDir = path.dirname(fileURLToPath(import.meta.url));
-  const bundledScriptsDir = path.resolve(thisDir, '..');
-  const distScriptsDir = path.resolve(thisDir, '..', '..', 'scripts');
-  const bundledCandidates = [
-    path.join(bundledScriptsDir, scriptName),
-    path.join(distScriptsDir, scriptName),
-    ...(scriptName === 'get-git-history-json.ts'
-      ? [
-          path.resolve(thisDir, '..', '..', 'lib-git-history', 'bin', 'get-git-history-json.ts'),
-          path.resolve(thisDir, '..', 'lib-git-history', 'bin', 'get-git-history-json.ts'),
-        ]
-      : []),
-    ...(scriptName === 'commit.ts'
-      ? [
-          ...(isCommitUseSourceEnabled()
-            ? [
-                path.resolve(thisDir, '..', '..', 'commit', 'bin', 'commit.ts'),
-                path.resolve(thisDir, '..', 'commit', 'bin', 'commit.ts'),
-                path.resolve(thisDir, '..', '..', 'commit', 'dist', 'commit.js'),
-                path.resolve(thisDir, '..', 'commit', 'dist', 'commit.js'),
-              ]
-            : [
-                path.resolve(thisDir, '..', '..', 'commit', 'dist', 'commit.js'),
-                path.resolve(thisDir, '..', 'commit', 'dist', 'commit.js'),
-                path.resolve(thisDir, '..', '..', 'commit', 'bin', 'commit.ts'),
-                path.resolve(thisDir, '..', 'commit', 'bin', 'commit.ts'),
-              ]),
-          path.join(bundledScriptsDir, 'commit', 'commit.ts'),
-          path.join(bundledScriptsDir, 'commit', 'commit.js'),
-          path.join(distScriptsDir, 'commit', 'commit.ts'),
-          path.join(distScriptsDir, 'commit', 'commit.js'),
-        ]
-      : []),
-  ];
+  const bundledCandidates = buildBundledScriptCandidates(thisDir, scriptName, payloadEnv);
   const nonSymlinkDirCache = new Map<string, boolean>();
   const checkNonSymlinkDir = (dir: string): boolean => {
     const hit = nonSymlinkDirCache.get(dir);
@@ -173,7 +202,12 @@ function findAncestorAgentScript(projectDir: string, scriptName: string): string
 }
 
 // [BOUNDARY]: Runs only when rawArg is missing on disk; checks contained local scripts/<name> first, then bounded ancestor discovery and resolveBundledOrEnvScript.
-export function resolveAgentScriptFallback(rawArg: string, projectDir: string): string | null {
+export function resolveAgentScriptFallback(
+  rawArg: string,
+  projectDir: string,
+  payloadEnv?: Record<string, string | undefined>,
+): string | null {
+  if (!rawArg.includes('.agents')) return null;
   if (rawArg.includes('\0') || projectDir.includes('\0') || hasUnsafeWin32PathSyntax(rawArg) || hasUnsafeWin32PathSyntax(projectDir)) return null;
   const matchResult = rawArg.match(AGENT_SCRIPT_REF_RE);
   if (matchResult === null) return null;
@@ -188,7 +222,7 @@ export function resolveAgentScriptFallback(rawArg: string, projectDir: string): 
       return `scripts/${scriptName}`;
     }
   }
-  return findAncestorAgentScript(projectDir, scriptName) ?? resolveBundledOrEnvScript(scriptName);
+  return findAncestorAgentScript(projectDir, scriptName) ?? resolveBundledOrEnvScript(scriptName, payloadEnv);
 }
 
 // [INVARIANT]: Rejects non-regular/symlinked or >1 MiB package.json and bails on precommit/postcommit scripts so acceleration never bypasses lifecycle hooks.
@@ -209,7 +243,7 @@ function packageUsesTsxCommitScript(projectDir: string): boolean {
   } catch (err: unknown) {
     const code = err !== null && typeof err === 'object' && 'code' in err ? err.code : undefined;
     if (code !== 'ENOENT' && code !== 'ENOTDIR') {
-      console.error(`⚠️ package.json commit script probe warning (${pkgPath}): ${err instanceof Error ? err.message : String(err)}`);
+      console.error(`⚠️ package.json commit script probe warning (${sanitizeBannerToken(pkgPath)}): ${sanitizeBannerToken(err instanceof Error ? err.message : String(err))}`);
     }
     return false;
   }
@@ -230,7 +264,7 @@ const PM_COMMIT_DIR_EQ_RE = /^(?:--dir|--cwd|--prefix|-C)=(.*)$/;
 const COMMIT_VALUE_FLAGS_WITH_NEXT: ReadonlySet<string> = new Set([
   '-m', '--msg', '--message', '--history', '--history-file', '--category',
   '--impact', '--confidence', '--trust', '--validation', '--cwd',
-  '--journal-project', '--session-id', '--tags', '--tag', '--significance', '--relate', '--add',
+  '--journal-project', '--session-id', '--tags', '--tag', '--significance', '--relate', '--add', '--add-file',
 ]);
 
 function findCommitTargetStart(args: readonly string[]): { idx: number; hasDirFlag: boolean } | null {
@@ -347,70 +381,4 @@ export function tryAccelerateCompiledCommitScript(
     remainingArgs: appendCwdIfDirFlagStripped(args.slice(tsxIdx + 2), start.hasDirFlag, projectDir),
     hasDirFlag: start.hasDirFlag,
   };
-}
-
-let cachedCanonicalAgentExecPaths: ReadonlySet<string> | undefined;
-
-function getCanonicalAgentExecPaths(): ReadonlySet<string> {
-  if (cachedCanonicalAgentExecPaths !== undefined) return cachedCanonicalAgentExecPaths;
-  const baseDir = path.dirname(fileURLToPath(import.meta.url));
-  const candidates = [
-    path.resolve(baseDir, '..', 'bin', 'agent-exec.ts'),
-    path.resolve(baseDir, 'agent-exec.ts'),
-    path.resolve(baseDir, 'agent-exec.js'),
-    path.resolve(baseDir, '..', 'dist', 'agent-exec.js'),
-  ];
-  const resolved = new Set<string>();
-  const isWin = process.platform === 'win32';
-  for (const candidate of candidates) {
-    if (!isRegularNonSymlinkFile(candidate)) continue;
-    const rp = tryRealpathNative(candidate);
-    if (rp !== null) resolved.add(isWin ? rp.toLowerCase() : rp);
-  }
-  cachedCanonicalAgentExecPaths = resolved;
-  return resolved;
-}
-
-// [BOUNDARY]: Rejects symlinked or Win32-unsafe paths and matches realpathSync.native (lowercased on win32) against cached canonical agent-exec entrypoints.
-export function isCanonicalAgentExecPath(arg: string, cwd: string): boolean {
-  if (arg.includes('\0') || cwd.includes('\0') || hasUnsafeWin32PathSyntax(arg) || hasUnsafeWin32PathSyntax(cwd)) {
-    return false;
-  }
-  const resolved = path.resolve(cwd, arg);
-  if (hasUnsafeWin32PathSyntax(resolved)) return false;
-  if (!isRegularNonSymlinkFile(resolved)) return false;
-  const rp = tryRealpathNative(resolved);
-  return rp !== null && getCanonicalAgentExecPaths().has(process.platform === 'win32' ? rp.toLowerCase() : rp);
-}
-
-const STANDALONE_COMMIT_DIST_RE = /(?:^|[/\\])dist[/\\]commit\.js$/i;
-
-/**
- * [INTENT]: Routes `bun .../commit/dist/commit.js` to sibling `bin/commit.ts` whenever
- * `COMMIT_USE_SOURCE=1` is set or `dist/commit.js` has not yet been built on a fresh clone.
- */
-export function normalizeStandaloneCommitEntrypointArgs(
-  args: string[],
-  projectDir: string,
-  payloadEnv?: Record<string, string | undefined>,
-): void {
-  const useSource = isCommitUseSourceEnabled(payloadEnv);
-  for (let i = 0; i < args.length; i++) {
-    const tok = args[i];
-    if (tok === undefined || tok === '--') break;
-    if (tok.startsWith('-') || !STANDALONE_COMMIT_DIST_RE.test(tok)) continue;
-    if (tok.includes('\0') || hasUnsafeWin32PathSyntax(tok)) return;
-    const absDist = path.isAbsolute(tok) ? path.resolve(tok) : path.resolve(projectDir, tok);
-    if (!useSource && isRegularNonSymlinkFile(absDist)) return;
-    const repoRoot = path.resolve(path.dirname(absDist), '..');
-    const binDir = path.join(repoRoot, 'bin');
-    const binCommit = path.join(binDir, 'commit.ts');
-    if (isNonSymlinkDir(repoRoot) && isNonSymlinkDir(binDir) && isRegularNonSymlinkFile(binCommit)) {
-      const realRepo = tryRealpathNative(repoRoot);
-      if (realRepo !== null && isContainedInRealRoot(binCommit, realRepo)) {
-        args[i] = binCommit;
-      }
-    }
-    return;
-  }
 }

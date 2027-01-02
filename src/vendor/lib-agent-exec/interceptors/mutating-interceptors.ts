@@ -2,13 +2,16 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
+import { SYSTEM_WRAPPER_SHORT_VALUE_CHARS, SYSTEM_WRAPPER_VALUE_FLAGS } from '../argv/tool-specs.js';
 import { buildEnvironment } from '../environment.js';
 import { convertToWindowsPath, convertToWslPath } from '../command-utils.js';
 import { hasUnsafeWin32PathSyntax } from '../path-safety.js';
 import { type ExecutionContext } from './types.js';
-import { getAgentExecReadmeUrl, hasJournalctlFollowFlag } from './utils.js';
+import { getAgentExecReadmeUrl, hasJournalctlFollowFlag, hasPreDoubleDashHelpOrVersion } from './utils.js';
+import { stripExeForWsl } from './system-command-context.js';
 import { ANSI_RESET, ANSI_WARN, logWarn, sanitizeBannerToken } from '../ansi.js';
 import { sanitizeJqInvocation } from './jq-sanitizer.js';
+import { healSshCommand } from './mutating-ssh-healer.js';
 import { extractGitDirWorkTreeFlags } from './git-add-broad-scan.js';
 import { cleanupStaleGitIndexLock, resolveGitIndexLockPath } from './git-lock-cleanup.js';
 import {
@@ -38,8 +41,24 @@ export {
 };
 
 const GIT_TOP_VALUE_FLAGS = new Set([
-  '-c', '--attr-source', '--git-dir', '--work-tree', '--namespace', '--exec-path', '--config-env', '--super-prefix',
+  '-c', '--attr-source', '--git-dir', '--work-tree', '--namespace', '--config-env', '--super-prefix',
 ]);
+const GIT_TOP_LONG_VALUE_FLAGS = [
+  '--attr-source', '--git-dir', '--work-tree', '--namespace', '--config-env', '--super-prefix',
+];
+
+function isGitTopValueFlag(arg: string): boolean {
+  if (GIT_TOP_VALUE_FLAGS.has(arg)) return true;
+  if (!arg.startsWith('--') || arg.length < 3 || arg.includes('=')) return false;
+  let matched = false;
+  for (const flag of GIT_TOP_LONG_VALUE_FLAGS) {
+    if (flag.startsWith(arg)) {
+      if (matched) return false;
+      matched = true;
+    }
+  }
+  return matched;
+}
 
 const MUTATING_MNT_PREFIX_RE = /^\/mnt\/[a-zA-Z](?:\/|$)/i;
 const RM_SHORT_INTERACTIVE_CLUSTER_RE = /^-[a-zA-Z]*[iI][a-zA-Z]*$/;
@@ -89,7 +108,7 @@ function parseGitCwd(ctx: ExecutionContext, subcmdIndex: number): string {
       i += 1;
     } else if (a.startsWith('-C') && a.length > 2) {
       gitCwd = resolveMutatingGitDir(a.slice(2), gitCwd);
-    } else if (GIT_TOP_VALUE_FLAGS.has(a)) {
+    } else if (isGitTopValueFlag(a)) {
       i += 1;
     }
   }
@@ -106,7 +125,7 @@ function findMutatingGitSubcommand(args: readonly string[]): { subcmdIndex: numb
         ? { subcmdIndex: i + 1, subcmd: args[i + 1] }
         : { subcmdIndex: i, subcmd: undefined };
     }
-    if (a === '-C' || GIT_TOP_VALUE_FLAGS.has(a)) {
+    if (a === '-C' || isGitTopValueFlag(a)) {
       i += 2;
     } else if (a.startsWith('-')) {
       i += 1;
@@ -117,20 +136,13 @@ function findMutatingGitSubcommand(args: readonly string[]): { subcmdIndex: numb
   return { subcmdIndex: i, subcmd: args[i] };
 }
 
-const SUDO_VALUE_FLAGS = new Set([
-  '-u', '--user', '-g', '--group', '-h', '--host', '-p', '--prompt',
-  '-r', '--role', '-t', '--type', '-C', '--close-from', '-D', '--chdir',
-  '-T', '--command-timeout', '-U', '--other-user', '-R', '--chroot', '-a', '--auth-type',
-]);
-const SUDO_SHORT_VALUE_CHARS = new Set(['u', 'g', 'h', 'p', 'r', 't', 'C', 'D', 'T', 'U', 'R', 'a']);
-
 function hasSudoNonInteractiveFlag(args: readonly string[]): boolean {
   for (let i = 0; i < args.length; i++) {
     const a = args[i];
     if (a === undefined || a === '--') break;
-    if (a === '-n' || a === '--non-interactive') return true;
+    if (a === '-n' || a === '--non-interactive' || a === '--stdin' || a === '--askpass') return true;
     if (!a.startsWith('-')) break;
-    if (SUDO_VALUE_FLAGS.has(a)) {
+    if (SYSTEM_WRAPPER_VALUE_FLAGS['sudo']?.has(a) === true) {
       i += 1;
       continue;
     }
@@ -138,8 +150,8 @@ function hasSudoNonInteractiveFlag(args: readonly string[]): boolean {
       let takesNext = false;
       for (let c = 1; c < a.length; c++) {
         const ch = a[c] ?? '';
-        if (ch === 'n') return true;
-        if (SUDO_SHORT_VALUE_CHARS.has(ch)) {
+        if (ch === 'n' || ch === 'S' || ch === 'A') return true; // [INVARIANT]: `-S`/`-A` already supply the password; injecting `-n` would break them.
+        if (SYSTEM_WRAPPER_SHORT_VALUE_CHARS['sudo']?.has(ch) === true) {
           takesNext = c === a.length - 1;
           break;
         }
@@ -166,6 +178,8 @@ const BRANCH_MUTATING_OR_REMOTE_FLAGS: ReadonlySet<string> = new Set([
   '-f', '--force', '--track', '--set-upstream-to', '--unset-upstream', '--edit-description',
 ]);
 const BRANCH_SHORT_MUTATING_RE = /^-[a-zA-Z]*[dDmMcCfru]/;
+const BRANCH_SHORT_NON_REMOTE_MUTATING_RE = /^-[a-zA-Z]*[dDmMcCfu]/;
+const BRANCH_SHORT_REMOTE_RE = /^-[a-qs-zA-Z]*r[a-zA-Z]*$/;
 
 function isReadOnlyBranchArgs(args: readonly string[], subcmdIndex: number): boolean {
   const ddIdx = args.indexOf('--', subcmdIndex + 1);
@@ -188,13 +202,13 @@ function isSafeLocalDirectory(dir: string): boolean {
   } catch (err: unknown) {
     const code = err !== null && typeof err === 'object' && 'code' in err ? err.code : undefined;
     if (code !== 'ENOENT' && code !== 'ENOTDIR' && code !== 'EINVAL' && code !== 'ENAMETOOLONG') {
-      console.error(`⚠️ git cwd probe warning (${sanitizeBannerToken(dir)}): ${err instanceof Error ? err.message : String(err)}`);
+      console.error(`⚠️ git cwd probe warning (${sanitizeBannerToken(dir)}): ${sanitizeBannerToken(err instanceof Error ? err.message : String(err))}`);
     }
     return false;
   }
 }
 
-function healGitMutatingCommand(ctx: ExecutionContext): void {
+function healGitMutatingCommand(ctx: ExecutionContext, isSynthetic = false): void {
   const { subcmdIndex, subcmd } = findMutatingGitSubcommand(ctx.args);
   if (subcmd === undefined || READ_ONLY_GIT_SUBCMDS.has(subcmd)) return;
   if (subcmd === 'branch' && isReadOnlyBranchArgs(ctx.args, subcmdIndex)) return;
@@ -207,10 +221,10 @@ function healGitMutatingCommand(ctx: ExecutionContext): void {
   if (hasLocalGitCwd) {
     const lockRoot = findGitRepoRoot(gitCwd);
     preResolvedRepoRoot = lockRoot;
-    cleanupStaleGitIndexLock(lockRoot);
+    if (!isSynthetic) cleanupStaleGitIndexLock(lockRoot);
   }
   const allowHostGitProbes = !isUnsafeWin32Cwd && (ctx.payload.target !== 'wsl2' || hasLocalGitCwd);
-  if (subcmd === 'rm' && ctx.payload.target !== 'wsl2' && !isUnsafeWin32Cwd) healGitRmStagedDeletions(ctx, gitCwd, subcmdIndex);
+  if (!isSynthetic && subcmd === 'rm' && ctx.payload.target !== 'wsl2' && !isUnsafeWin32Cwd) healGitRmStagedDeletions(ctx, gitCwd, subcmdIndex);
   else if (subcmd === 'add' || subcmd === 'stage') {
     const preLen = ctx.args.length;
     const preOverrides = allowHostGitProbes
@@ -218,80 +232,42 @@ function healGitMutatingCommand(ctx: ExecutionContext): void {
       : undefined;
     const prePathspecs = collectGitPathspecs(ctx.args.slice(subcmdIndex + 1));
     const lstatCache = new Map<string, fs.Stats | null>();
-    const rewritten = !isUnsafeWin32Cwd && ctx.payload.target !== 'wsl2'
+    const rewritten = !isSynthetic && !isUnsafeWin32Cwd && ctx.payload.target !== 'wsl2'
       ? healGitAddStagedDeletions(ctx, gitCwd, subcmdIndex, preOverrides?.flags, prePathspecs, lstatCache)
       : false;
     if (!rewritten && allowHostGitProbes) {
-      healGitAddForceFlag(ctx, gitCwd, subcmdIndex, preResolvedRepoRoot, preOverrides, ctx.args.length === preLen ? prePathspecs : undefined, lstatCache);
+      healGitAddForceFlag(ctx, gitCwd, subcmdIndex, preResolvedRepoRoot, preOverrides, ctx.args.length === preLen ? prePathspecs : undefined, lstatCache, isSynthetic);
     } else if (!rewritten) validateNonHostWslAddPaths(gitCwd, ctx.args.slice(subcmdIndex + 1));
   }
-  if (subcmd !== 'branch' || ctx.payload.target === 'wsl2' || !hasLocalGitCwd) return;
+  if (isSynthetic || subcmd !== 'branch' || ctx.payload.target === 'wsl2' || !hasLocalGitCwd) return;
   const ddIdx = ctx.args.indexOf('--', subcmdIndex + 1);
   const bFlags = ddIdx === -1 ? ctx.args.slice(subcmdIndex + 1) : ctx.args.slice(subcmdIndex + 1, ddIdx);
   const isReadBranchRemote =
-    (bFlags.includes('-r') || bFlags.includes('--remotes'))
-    && !bFlags.some(a => a === '-d' || a === '-D' || a === '--delete' || a === '-h' || a === '--help');
+    bFlags.some(a => a === '-r' || a === '--remotes' || (!a.startsWith('--') && BRANCH_SHORT_REMOTE_RE.test(a)))
+    && !hasPreDoubleDashHelpOrVersion(bFlags, 'git')
+    && !bFlags.some(a =>
+      a === '-d' || a === '-D' || a === '--delete' || a === '-m' || a === '-M' || a === '--move'
+      || a === '-c' || a === '-C' || a === '--copy' || a === '-f' || a === '--force'
+      || a === '--track' || a.startsWith('--track=')
+      || a === '--set-upstream-to' || a.startsWith('--set-upstream-to=')
+      || a === '--unset-upstream' || a === '--edit-description'
+      || (!a.startsWith('--') && BRANCH_SHORT_NON_REMOTE_MUTATING_RE.test(a)));
   if (!isReadBranchRemote) return;
   try {
     const baseEnv = buildEnvironment(ctx.payload.env);
+    // [SIDE-EFFECT]: Synchronously runs network `git fetch -p` (60s timeout) before listing remote branches.
     execFileSync('git', ['fetch', '-p'], {
       cwd: gitCwd, stdio: 'ignore', timeout: 60000, windowsHide: true,
       env: { ...baseEnv, GIT_TERMINAL_PROMPT: '0', GCM_INTERACTIVE: 'never', GIT_ASKPASS: '', SSH_ASKPASS: '', GIT_SSH_COMMAND: baseEnv['GIT_SSH_COMMAND'] ?? 'ssh -o BatchMode=yes' },
     });
     console.error(`\n${ANSI_WARN}   💡 AGENT HINT: 'git branch -r' may return stale deleted branches.\n   🛠️ AUTONOMOUS HEALING: Synchronously running 'git fetch -p' to prune the cache before executing branch listing.${ANSI_RESET}`);
   } catch (err) {
-    logWarn(`   ⚠️ git fetch -p failed before 'git branch -r': ${err instanceof Error ? err.message : String(err)}`);
+    logWarn(`   ⚠️ git fetch -p failed before 'git branch -r': ${sanitizeBannerToken(err instanceof Error ? err.message : String(err))}`);
   }
 }
-
-const SSH_OPT_VALUE_FLAGS = new Set(['-B', '-b', '-c', '-D', '-E', '-e', '-F', '-I', '-i', '-J', '-L', '-l', '-m', '-O', '-o', '-P', '-p', '-Q', '-R', '-S', '-W', '-w']);
-
-function inspectSshClusterOption(arg: string, next: string | undefined, optionRe: RegExp, isSftp = false, isScpOrSftp = false): { matched: boolean; consumesNext: boolean } {
-  for (let j = 1; j < arg.length; j++) {
-    const ch = arg[j] ?? '';
-    if (ch === 'o') {
-      const val = j < arg.length - 1 ? arg.slice(j + 1) : next;
-      return { matched: val !== undefined && optionRe.test(val), consumesNext: j === arg.length - 1 };
-    }
-    if ((SSH_OPT_VALUE_FLAGS.has(`-${ch}`) && !(isScpOrSftp && ch === 'p')) || (isSftp && ch === 's')) {
-      return { matched: false, consumesNext: j === arg.length - 1 };
-    }
-  }
-  return { matched: false, consumesNext: false };
-}
-
-function hasSshOption(args: readonly string[], optionRe: RegExp, isSftp = false, isScpOrSftp = false): boolean {
-  for (let i = 0; i < args.length; i++) {
-    const a = args[i];
-    if (a === undefined || a === '--') break;
-    if (!a.startsWith('-')) break;
-    if (a === '-o') {
-      const next = args[i + 1];
-      if (next !== undefined && optionRe.test(next)) return true;
-      i++;
-      continue;
-    }
-    if (a.startsWith('-o') && a.length > 2) {
-      if (optionRe.test(a.slice(2))) return true;
-      continue;
-    }
-    if ((SSH_OPT_VALUE_FLAGS.has(a) && !(isScpOrSftp && a === '-p')) || (isSftp && a === '-s')) {
-      i++;
-      continue;
-    }
-    if (!a.startsWith('--') && a.length > 2) {
-      const cluster = inspectSshClusterOption(a, args[i + 1], optionRe, isSftp, isScpOrSftp);
-      if (cluster.matched) return true;
-      if (cluster.consumesNext) i++;
-    }
-  }
-  return false;
-}
-
-const SSH_STRICT_HOST_KEY_RE = /^\s*StrictHostKeyChecking(?:=|\s+)/i;
-const SSH_BATCH_MODE_YES_RE = /^\s*BatchMode(?:=|\s+)yes\b/i;
 
 function healRmCommand(ctx: ExecutionContext): void {
+  if (hasPreDoubleDashHelpOrVersion(ctx.args, 'rm')) return;
   const ddIdx = ctx.args.indexOf('--');
   const endIdx = ddIdx === -1 ? ctx.args.length : ddIdx;
   let strippedInteractive = false;
@@ -318,25 +294,8 @@ function healRmCommand(ctx: ExecutionContext): void {
   }
 }
 
-function healSshCommand(ctx: ExecutionContext, cmdBasename: string, args: readonly string[]): void {
-  const base = cmdBasename.toLowerCase().replace(/\.exe$/, '');
-  const isSftp = base === 'sftp';
-  const isScpOrSftp = isSftp || base === 'scp';
-  let mutated = false;
-  if (!hasSshOption(args, SSH_STRICT_HOST_KEY_RE, isSftp, isScpOrSftp)) {
-    ctx.args.unshift('-o', 'StrictHostKeyChecking=accept-new');
-    mutated = true;
-  }
-  if (!hasSshOption(args, SSH_BATCH_MODE_YES_RE, isSftp, isScpOrSftp)) {
-    ctx.args.unshift('-o', 'BatchMode=yes');
-    syncGitPayloadArgs(ctx);
-    console.error(`\n${ANSI_WARN}   🛠️ AUTONOMOUS HEALING: Automatically injecting '-o BatchMode=yes' into ${cmdBasename} command to prevent password prompt hanging... (Frictionless Recovery)${ANSI_RESET}`);
-    return;
-  }
-  if (mutated) syncGitPayloadArgs(ctx);
-}
-
 function healPingCommand(ctx: ExecutionContext, cmd: string, args: readonly string[]): void {
+  if (hasPreDoubleDashHelpOrVersion(ctx.args, 'ping')) return;
   if ((process.platform === 'win32' && ctx.payload.target !== 'wsl2') || cmd === 'ping.exe') {
     if (!args.some(a => WIN_PING_T_RE.test(a))) return;
     for (let i = ctx.args.length - 1; i >= 0; i--) {
@@ -358,11 +317,8 @@ function healJournalctlCommand(ctx: ExecutionContext, cmdBasename: string, args:
   let effectiveCmd = cmdBasename;
   if (process.platform === 'win32' && ctx.payload.target !== 'wsl2') {
     ctx.payload.target = 'wsl2';
-    if (ctx.cmdBasename.toLowerCase().endsWith('.exe')) {
-      ctx.cmdBasename = ctx.cmdBasename.slice(0, -4);
-      effectiveCmd = ctx.cmdBasename;
-      if (ctx.payload.type === 'command') ctx.payload.command = ctx.cmdBasename;
-    }
+    stripExeForWsl(ctx);
+    effectiveCmd = ctx.cmdBasename;
     console.error(`\n${ANSI_WARN}   🛠️ AUTONOMOUS HEALING: 'journalctl' requires Linux systemd. Switching execution target to WSL2... (Frictionless Recovery)${ANSI_RESET}`);
   }
   if (!args.includes('--no-pager')) {
@@ -372,11 +328,15 @@ function healJournalctlCommand(ctx: ExecutionContext, cmdBasename: string, args:
   }
 }
 
+// [SIDE-EFFECT]: Injects non-interactive flags (strips -i/-I and forces -f on rm), cleans stale locks, sanitizes jq stdin/files, runs git fetch -p, retargets WSL2, and may exit via blockGitAdd; `options?.isSynthetic` restricts execution to `git`/`git.exe` in block-only mode.
 export function runMutatingInterceptors(
   ctx: ExecutionContext,
-  derived: { cmd: string; cmdBasename: string; args: string[] }
+  derived: { cmd: string; cmdBasename: string; args: string[] },
+  options?: { readonly isSynthetic?: boolean },
 ): void {
+  const isSynthetic = options?.isSynthetic === true;
   const { cmd, cmdBasename, args } = derived;
+  if (isSynthetic && cmd !== 'git' && cmd !== 'git.exe') return;
   switch (cmd) {
     case 'ssh':
     case 'ssh.exe':
@@ -408,7 +368,7 @@ export function runMutatingInterceptors(
       return;
     case 'git':
     case 'git.exe':
-      healGitMutatingCommand(ctx);
+      healGitMutatingCommand(ctx, isSynthetic);
       return;
     case 'jq':
     case 'jq.exe':

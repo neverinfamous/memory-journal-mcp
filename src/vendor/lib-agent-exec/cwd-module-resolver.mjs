@@ -40,14 +40,30 @@ function buildTmpPrefixes() {
   });
 }
 
+function resolveGeminiRootUrl() {
+  try {
+    const home = os.homedir();
+    if (!home) return null;
+    return pathToFileURL(path.join(home, '.gemini')).href.replace(/\/+$/, '').toLowerCase();
+  } catch (err) {
+    const code = err && typeof err === 'object' && 'code' in err ? err.code : undefined;
+    if (code !== 'ENOENT' && code !== 'ERR_SYSTEM_ERROR') {
+      console.error(`⚠️ Homedir probe error: ${err instanceof Error ? err.message : String(err)}`);
+    }
+    return null;
+  }
+}
+
 // [INTENT]: Anchors ESM and CJS module resolution to the caller's working directory when inline/eval or isolated scratch scripts execute outside the repo.
+// [BOUNDARY]: Confines fallback resolution to empty parentURL or os.tmpdir()/scratch dirs, skips node:/file: specifiers, and rejects symlink/UNC/ADS AGENT_EXEC_INLINE_CWD values.
 const inlineCwd = process.env.AGENT_EXEC_INLINE_CWD;
 if (typeof module.registerHooks === 'function' && isSafeLocalInlineCwd(inlineCwd)) {
   const cwdParentUrl = pathToFileURL(path.join(inlineCwd, '__agent_inline__.mjs')).href;
   const tmpPrefixes = buildTmpPrefixes();
-  const geminiRootUrl = pathToFileURL(path.join(os.homedir(), '.gemini')).href.replace(/\/+$/, '').toLowerCase();
-  const escapedGeminiRoot = geminiRootUrl.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-  const scratchPattern = new RegExp(`^${escapedGeminiRoot}/[^/]+/brain/[^/]+/scratch/`, 'i');
+  const geminiRootUrl = resolveGeminiRootUrl();
+  const scratchPattern = geminiRootUrl === null
+    ? null
+    : new RegExp(`^${geminiRootUrl.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}/[^/]+/brain/[^/]+/scratch/`, 'i');
 
   module.registerHooks({
     resolve(specifier, context, nextResolve) {
@@ -59,7 +75,7 @@ if (typeof module.registerHooks === 'function' && isSafeLocalInlineCwd(inlineCwd
         const isFromTmpOrScratch =
           parentUrl.length === 0 ||
           tmpPrefixes.some((p) => lowerParent === p.bare || lowerParent.startsWith(p.slash)) ||
-          scratchPattern.test(parentUrl);
+          (scratchPattern !== null && scratchPattern.test(parentUrl));
         if (!isFromTmpOrScratch || specifier.startsWith('node:') || specifier.startsWith('file:')) {
           throw origErr;
         }

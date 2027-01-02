@@ -5,16 +5,18 @@ import {
   collectUnquotedHerestringBodies, extractPosixHerestringTail, extractPreCmdHerestringBody, slicePreHereRawPrefix,
 } from './repl-herestring-parsers.js';
 import { isKnownPwshBoolPrefix, parsePwshShellInvocation } from '../argv/shell-cli-parsers.js';
-import { PWSH_EXEC_FLAGS, isPwshCommandFlag, isPwshEncodedCommandFlag, isPwshFileFlag, isPwshValueFlag, normalizePwshFlagToken } from '../argv/tool-specs.js';
+import { PWSH_EXEC_FLAGS, PWSH_VERSION_VALUE_RE, WSL_SESSION_VALUE_FLAG_SET, isPwshCommandFlag, isPwshEncodedCommandFlag, isPwshFileFlag, isPwshValueFlag, normalizePwshFlagToken, shouldSkipPwshValueOperand } from '../argv/tool-specs.js';
 
 export { type PreHereCacheEntry, collectUnquotedHerestringBodies, extractPosixHerestringTail, extractPreCmdHerestringBody, slicePreHereRawPrefix };
+import { stripPwshLineContinuations } from '../shell-ir/shell-heredoc.js';
+import { extractDoubleQuotedCommandSubstitutions } from '../shell-ir/shell-subst.js';
+import { resolveShellBodySpans } from './repl-quote-decoder.js';
 export { normalizePosixParamExpansions } from './repl-quote-decoder.js';
 
 const PWSH_BACKTICK_ESC_RE = /`(?![0abefnrtv\r\n])([^\r\n])/g;
 const PWSH_UNQUOTED_BACKTICK_ESC_RE = /`([^\r\n])/g;
 const PWSH_NON_DELIM_BACKTICK_ESC_RE = /`(?![0abefnrtv\r\n"'`;|&$])([^\r\n])/g;
 const CONTAINER_PWSH_UI_RE = /\b(?:Get-Credential|Show-Command|Out-GridView|Read-Host|PromptForChoice)\b/i;
-const PWSH_VER_NUM_RE = /^\d+(?:\.\d+)*$/;
 
 export function stripPwshBacktickEscapes(text: string, unquotedOnly = false): string {
   if (!text.includes('`')) return text;
@@ -23,6 +25,28 @@ export function stripPwshBacktickEscapes(text: string, unquotedOnly = false): st
 export function stripPwshNonDelimBacktickEscapes(text: string): string { return text.includes('`') ? text.replace(PWSH_NON_DELIM_BACKTICK_ESC_RE, '$1') : text; }
 
 const PWSH_HELP_SWITCHES: ReadonlySet<string> = new Set(['-h', '-help', '--help', '-?', '/?', '--version']);
+
+function hasContainerPwshUiCmdlet(body: string, depth = 0): boolean {
+  if (!CONTAINER_PWSH_UI_RE.test(stripPwshBacktickEscapes(body))) return false;
+  const contFree = stripPwshLineContinuations(body);
+  const spans = resolveShellBodySpans(contFree, true);
+  if (spans.length === 0) return true;
+  let stripped = '';
+  let last = 0;
+  for (const span of spans) {
+    if (span.start > last) stripped += contFree.slice(last, span.start);
+    if (contFree[span.start] === '"' && span.end > span.start + 1) {
+      const inner = contFree.slice(span.start + 1, contFree[span.end - 1] === '"' ? span.end - 1 : span.end);
+      // [INVARIANT]: Fail closed at max recursion depth when a double-quoted span still contains a candidate UI cmdlet.
+      if (depth >= 4 && CONTAINER_PWSH_UI_RE.test(stripPwshBacktickEscapes(inner))) return true;
+      if (depth < 4 && extractDoubleQuotedCommandSubstitutions(inner, true).some((sub) => hasContainerPwshUiCmdlet(sub, depth + 1))) return true;
+    }
+    stripped += ' ';
+    last = span.end;
+  }
+  if (last < contFree.length) stripped += contFree.slice(last);
+  return CONTAINER_PWSH_UI_RE.test(stripPwshBacktickEscapes(stripped));
+}
 
 export function isContainerPwshNonInteractive(args: readonly string[], hasStdin = false): boolean {
   const { cmdIdx, boundary } = findPwshCommandIndex(args);
@@ -36,16 +60,23 @@ export function isContainerPwshNonInteractive(args: readonly string[], hasStdin 
     if (a === '-i' || a === '-interactive' || a === '--interactive') return false;
     if (PWSH_HELP_SWITCHES.has(a)) sawHelpOrBareV = true;
     else if (a.length >= 2 && '-version'.startsWith(a)) {
-      if (PWSH_VER_NUM_RE.test(args[i + 1] ?? '')) i++;
-      else if (a === '-v' && i === boundary - 1) sawHelpOrBareV = true;
+      if (PWSH_VERSION_VALUE_RE.test(args[i + 1] ?? '')) i++;
+      else if (a !== '-v' || i === boundary - 1) sawHelpOrBareV = true;
     } else if (isPwshValueFlag(a)) i++;
   }
   const bLow = normalizePwshFlagToken((args[boundary] ?? '').toLowerCase());
   const bHead = bLow.includes(':') ? bLow.slice(0, bLow.indexOf(':')) : bLow;
-  if (cmdIdx === -1) return hasStdin || sawHelpOrBareV || isPwshFileFlag(bHead) || isPwshEncodedCommandFlag(bHead);
+  if (cmdIdx === -1) {
+    if (hasStdin || sawHelpOrBareV || isPwshFileFlag(bHead) || isPwshEncodedCommandFlag(bHead)) return true;
+    if (boundary < args.length && bHead !== '--' && !bHead.startsWith('-')) {
+      return !hasContainerPwshUiCmdlet(args.slice(boundary).join(' '));
+    }
+    return false;
+  }
   const cmdTok = args[cmdIdx] ?? '';
   const body = cmdTok.includes(':') ? [cmdTok.slice(cmdTok.indexOf(':') + 1), ...args.slice(cmdIdx + 1)].join(' ') : args.slice(cmdIdx + 1).join(' ');
-  return !CONTAINER_PWSH_UI_RE.test(stripPwshBacktickEscapes(body));
+  if (body.trim() === '-') return hasStdin;
+  return !hasContainerPwshUiCmdlet(body);
 }
 
 export function extractGluedHerestringPrefix(
@@ -75,9 +106,7 @@ export const NODE_VALUE_FLAGS: ReadonlySet<string> = new Set([
   '--import-map', '--lock', '--cert', '--ext', '--location', '--seed', '--log-level', '--v8-flags', '--filter', '-F', '-P', '--project',
 ]);
 
-export const WSL_SESSION_VALUE_FLAGS: ReadonlySet<string> = new Set([
-  '-d', '--distribution', '-u', '--user', '--cd', '--shell-type',
-]);
+export const WSL_SESSION_VALUE_FLAGS: ReadonlySet<string> = WSL_SESSION_VALUE_FLAG_SET;
 
 export { PWSH_EXEC_FLAGS, isPwshValueFlag };
 
@@ -88,11 +117,13 @@ const PYTHON_CMWX_RE = /[cmWX]/;
 const PY_SHORT_M_PDB_RE = /^-[a-bd-ln-zA-VY-Z]*mpdb$/;
 const PY_SHORT_M_ONLY_RE = /^-[a-bd-ln-zA-VY-Z]*m$/;
 const PY_SHORT_M_ATTACHED_RE = /^-[a-bd-ln-zA-VY-Z]*m(.+)$/;
-const PY_SHORT_I_RE = /^-[a-bd-hj-ln-zA-VY-Z]*i[a-zA-Z]*$/;
+const PY_SHORT_I_RE = /^-[a-bd-hj-ln-zA-VY-Z]*i/;
+
+const PY_SHORT_C_HEAD_RE = /^-[a-bd-ln-zA-VY-Z]*c/;
 
 export function checkBodyPythonInteractiveArg(rawKey: string, normKey: string, a: string, eq: number, nextArg: string | undefined): boolean | null {
   if (normKey === '--interactive' || (!rawKey.startsWith('--') && PY_SHORT_I_RE.test(rawKey))) return true;
-  if (rawKey === '-c' || (rawKey.startsWith('-') && !rawKey.startsWith('--') && /^-[a-bd-ln-zA-VY-Z]*c/.test(rawKey))) return false;
+  if (rawKey === '-c' || (rawKey.startsWith('-') && !rawKey.startsWith('--') && PY_SHORT_C_HEAD_RE.test(rawKey))) return false;
   const attachedM = rawKey.startsWith('-') && !rawKey.startsWith('--') ? PY_SHORT_M_ATTACHED_RE.exec(rawKey) : null;
   if (rawKey === '-m' || PY_SHORT_M_ONLY_RE.test(rawKey) || attachedM !== null) {
     const modVal = attachedM !== null ? attachedM[1] : (eq !== -1 ? a.slice(eq + 1) : nextArg);
@@ -100,7 +131,6 @@ export function checkBodyPythonInteractiveArg(rawKey: string, normKey: string, a
   }
   return null;
 }
-const PY_SHORT_C_HEAD_RE = /^-[a-bd-ln-zA-VY-Z]*c/;
 
 const DENO_SUBCMD_SET: ReadonlySet<string> = new Set(['run', 'test', 'bench', 'serve', 'task', 'eval']);
 const BUN_SUBCMD_SET: ReadonlySet<string> = new Set(['run', 'test', 'x', 'exec']);
@@ -114,7 +144,7 @@ export function findPwshCommandIndex(args: readonly string[]): { cmdIdx: number;
     if (isPwshCommandFlag(head)) return { cmdIdx: i, boundary: i };
     if (PWSH_HELP_SWITCHES.has(head)) continue;
     if (head.length >= 2 && '-version'.startsWith(head)) {
-      if (colonIdx === -1 && PWSH_VER_NUM_RE.test(args[i + 1] ?? '')) i++;
+      if (colonIdx === -1 && PWSH_VERSION_VALUE_RE.test(args[i + 1] ?? '')) i++;
       continue;
     }
     if (colonIdx === -1 && isPwshValueFlag(head)) { i++; continue; }
@@ -144,7 +174,11 @@ export function hasNodeDebuggerArg(args: readonly string[], allowInspectSubcmd =
     const eqIdx = arg.indexOf('=');
     const rawFlag = (eqIdx === -1 ? arg : arg.slice(0, eqIdx)).toLowerCase();
     const normFlag = rawFlag.startsWith('--') ? `--${rawFlag.slice(2).replaceAll('_', '-')}` : rawFlag;
-    if (arg === '-e' || arg === '-p' || normFlag === '--eval' || normFlag === '--print' || isNodeShortEvalCluster(arg, mode === 'deno' || mode === 'bun')) {
+    const isBunOrDeno = mode === 'deno' || mode === 'bun';
+    const shortCluster = arg.startsWith('-') && !arg.startsWith('--') && arg.length >= 2 && eqIdx === -1
+      ? inspectJsShortCluster(arg, isBunOrDeno)
+      : null;
+    if (arg === '-e' || arg === '-p' || normFlag === '--eval' || normFlag === '--print' || (mode === 'none' && normFlag === '--run') || shortCluster?.hasEval === true) {
       canInspectSubcmd = false;
       if (eqIdx === -1) i++;
       continue;
@@ -153,7 +187,7 @@ export function hasNodeDebuggerArg(args: readonly string[], allowInspectSubcmd =
       return true;
     }
     if (arg.startsWith('-')) {
-      if (eqIdx === -1 && (NODE_VALUE_FLAGS.has(arg) || NODE_VALUE_FLAGS.has(normFlag) || ((mode === 'deno' || mode === 'bun') && arg === '-c'))) i++;
+      if (eqIdx === -1 && (NODE_VALUE_FLAGS.has(arg) || NODE_VALUE_FLAGS.has(normFlag) || (isBunOrDeno && arg === '-c') || shortCluster?.consumesNext === true)) i++;
       continue;
     }
     if (!skippedSubcmd && subcmdSet !== null && subcmdSet.has(arg)) {
@@ -179,7 +213,9 @@ export function hasPythonPdbArg(args: readonly string[]): boolean {
   for (let i = 0; i < args.length; i++) {
     const a = args[i];
     if (a === undefined || a === '--' || (!a.startsWith('--') && PY_SHORT_C_HEAD_RE.test(a))) return false;
-    if (!a.startsWith('--') && (PY_SHORT_M_PDB_RE.test(a) || (PY_SHORT_M_ONLY_RE.test(a) && args[i + 1] === 'pdb'))) return true;
+    if (!a.startsWith('--') && PY_SHORT_M_PDB_RE.test(a)) return true;
+    if (!a.startsWith('--') && PY_SHORT_M_ONLY_RE.test(a)) return args[i + 1] === 'pdb';
+    if (!a.startsWith('--') && PY_SHORT_M_ATTACHED_RE.test(a)) return false;
     if (PY_VALUE_FLAGS.has(a) || isPythonValueShortCluster(a)) { i++; continue; }
     if (!a.startsWith('-')) return false;
   }
@@ -209,11 +245,22 @@ export function isBodyWinShellOrWslInteractive(base: string, restArgs: readonly 
   if (base === 'wsl') return !isWslNonInteractive(restArgs);
   if (base === 'cmd') return hasCmdInteractiveKSwitch(restArgs) || (!restArgs.includes('/?') && !restArgs.some(a => parseCmdExeSwitchArg(a)?.kind === 'c'));
   if (base !== 'pwsh' && base !== 'powershell') return false;
+  for (let i = 0; i < restArgs.length; i++) {
+    const a = restArgs[i];
+    if (a === undefined || a === '--') break;
+    const norm = normalizePwshFlagToken(a.toLowerCase());
+    const colonIdx = norm.indexOf(':');
+    const head = colonIdx !== -1 ? norm.slice(0, colonIdx) : norm;
+    if (norm === '-i' || norm === '-interactive' || norm === '--interactive') return true;
+    if (isPwshCommandFlag(head) || isPwshFileFlag(head) || isPwshEncodedCommandFlag(head)) break;
+    if (shouldSkipPwshValueOperand(head, colonIdx !== -1, restArgs[i + 1])) { i++; continue; }
+    if (!norm.startsWith('-') && norm !== '/?') break;
+  }
   const parsed = parsePwshShellInvocation(restArgs);
   return parsed.kind === 'bare' || parsed.hasNoExit || (parsed.kind === 'inline-cmd' && !parsed.hasInlineOperand);
 }
 
-const PHP_VALUE_FLAGS: ReadonlySet<string> = new Set(['-c', '-d', '-z', '--php-ini', '--define', '--zend-extension']);
+export const PHP_VALUE_FLAGS: ReadonlySet<string> = new Set(['-c', '-d', '-z', '--php-ini', '--define', '--zend-extension']);
 const PHP_NON_INT_FLAGS: ReadonlySet<string> = new Set(['-v', '--version', '-h', '--help', '-i', '--info', '--ini', '-m', '--modules', '-r', '-f', '-l', '-B', '-R', '-F', '-E']);
 const LUA_SHORT_INTERACTIVE_RE = /^-[^el]*i/;
 
@@ -245,9 +292,9 @@ export interface JsShortClusterInfo {
 
 /**
  * [INTENT]: Classify single-dash JS runtime short-flag clusters (`-ie`, `-pe`, `-ep`, `-ei`, `-ir`, `-ri`, `-ce`).
- * Short flags before `'e'`/`'p'` can combine `-i`; once `'e'`/`'p'` or a stop-value flag (`-r`/`-C` or `bun -c`) is
+ * Short flags before `'e'`/`'p'` can combine `-i`; once `'e'`/`'p'` or a stop-value flag (`JS_SHORT_STOP_VAL_CHARS` or `bun`/`deno -c`) is
  * reached, trailing characters belong to attached operands so `'i'` after them (e.g., `-ei`, `-ri`) is not treated
- * as interactive.
+ * as interactive. `'e'`/`'p'` clusters intentionally set `consumesNext = true` because Node/Bun still consume the next argv token as the eval operand.
  */
 export function inspectJsShortCluster(arg: string, isBunOrDeno = false): JsShortClusterInfo | null {
   if (!arg.startsWith('-') || arg.startsWith('--') || arg.length < 2 || arg.includes('=')) return null;
@@ -266,7 +313,8 @@ export function inspectJsShortCluster(arg: string, isBunOrDeno = false): JsShort
       break;
     }
     if (!((ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z'))) return null;
-    if (ch === 'i') hasInteractive = true;
+    // [INVARIANT]: Bun `-i` means `--install=fallback` (auto-install) and Deno has no `-i` REPL flag; only Node-style runtimes treat `-i` as interactive.
+    if (ch === 'i' && !isBunOrDeno) hasInteractive = true;
   }
   return { hasInteractive, hasEval, consumesNext };
 }
@@ -300,14 +348,23 @@ export function isRubyExecFlagArg(arg: string): boolean {
   return false;
 }
 
-export function inspectPerlExecShortCluster(arg: string): { isExec: boolean; consumesNext: boolean } {
-  if (arg.startsWith('--') || !arg.startsWith('-') || arg.length < 2) return { isExec: false, consumesNext: false };
+export interface PerlExecShortClusterInfo {
+  readonly isExec: boolean;
+  readonly consumesNext: boolean;
+}
+
+const PERL_EXEC_NONE: PerlExecShortClusterInfo = Object.freeze({ isExec: false, consumesNext: false });
+const PERL_EXEC_ATTACHED: PerlExecShortClusterInfo = Object.freeze({ isExec: true, consumesNext: false });
+const PERL_EXEC_NEXT: PerlExecShortClusterInfo = Object.freeze({ isExec: true, consumesNext: true });
+
+export function inspectPerlExecShortCluster(arg: string): PerlExecShortClusterInfo {
+  if (arg.startsWith('--') || !arg.startsWith('-') || arg.length < 2) return PERL_EXEC_NONE;
   for (let i = 1; i < arg.length; i++) {
     const ch = arg[i] ?? '';
-    if (ch === 'e' || ch === 'E') return { isExec: true, consumesNext: i === arg.length - 1 };
-    if (PERL_SHORT_VALUE_CHARS.has(ch)) return { isExec: false, consumesNext: false };
+    if (ch === 'e' || ch === 'E') return i === arg.length - 1 ? PERL_EXEC_NEXT : PERL_EXEC_ATTACHED;
+    if (PERL_SHORT_VALUE_CHARS.has(ch)) return PERL_EXEC_NONE;
   }
-  return { isExec: false, consumesNext: false };
+  return PERL_EXEC_NONE;
 }
 
 export function isPerlExecShortCluster(arg: string): boolean {

@@ -10,9 +10,9 @@ import { execFileSync } from 'node:child_process';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
-import { isRealPathContained, readBoundedNoFollowBuffer, readSmallNoFollowFile } from './path-safety.js';
+import { isRealPathContained, readBoundedNoFollowBuffer, readSmallNoFollowFile, type RealPathProbeCache } from './path-safety.js';
 import type { ExecPayload } from './schema.js';
-import { skipLeadingFlags, TEST_VALUE_FLAGS, unwrapRunnerCommand } from './validation-lock-classifier.js';
+import { isOptionalTestFlagValue, skipLeadingFlags, TEST_VALUE_FLAGS, unwrapRunnerCommand } from './validation-lock-classifier.js';
 
 export type TestReceiptRunner = 'vitest' | 'playwright' | 'bun';
 
@@ -29,12 +29,15 @@ export interface TestReceiptRecord {
 
 const MAX_DIRTY_FILES = 200;
 const MAX_DIRTY_FILE_BYTES = 5 * 1024 * 1024;
+const WSL_MNT_PREFIX_RE = /^\/mnt\/[a-zA-Z](?:\/|$)/i;
 const MAX_LEDGER_BYTES = 2 * 1024 * 1024;
 const KEEP_COMPACT_LINES = 1000;
 const GIT_TIMEOUT_MS = 3000;
 const HEX_SHA_40_RE = /^[0-9a-f]{40}$/i;
 const LINE_FILTER_SUFFIX_RE = /:\d+(?::\d+)?$/;
 const TEST_FILE_EXT_RE = /\.(?:test|spec)\.(?:[cm]?[jt]sx?)$/i;
+const PLAYWRIGHT_SPEC_EXT_RE = /\.spec\.(?:[cm]?[jt]sx?)$/i;
+const UNIT_TEST_EXT_RE = /\.test\.(?:[cm]?[jt]sx?)$/i;
 const IGNORED_SCAN_DIRS = new Set(['node_modules', 'dist', 'build', '.git', '.wrangler', '.next', '.test-output', 'coverage']);
 
 const SUBSET_REJECT_FLAGS = new Set([
@@ -42,16 +45,61 @@ const SUBSET_REJECT_FLAGS = new Set([
   '-g', '--grep', '-gv', '--grep-invert',
   '--shard', '--only', '--last-failed', '--only-failures',
   '--bail', '-x', '--max-failures', '--watch',
-  '--changed', '--related', '--todo', '--passWithNoTests', '--pass-with-no-tests',
+  '--changed', '--related', '--only-changed', '--test-list', '--todo', '--passWithNoTests', '--pass-with-no-tests',
   '--typecheck.only', '--list', '--exclude', '--include', '--filter', '--diff',
   '--dir', '--root', '-c', '--config',
+  '-h', '--help', '-v', '-V', '--version',
 ]);
 
-function getSanitizedGitEnv(): Record<string, string | undefined> {
-  const env: Record<string, string | undefined> = { ...process.env, GIT_OPTIONAL_LOCKS: '0' };
-  for (const k of ['GIT_DIR', 'GIT_WORK_TREE', 'GIT_INDEX_FILE', 'GIT_COMMON_DIR']) {
-    Reflect.deleteProperty(env, k);
+const SANITIZED_GIT_ENV_KEYS = new Set([
+  'GIT_DIR',
+  'GIT_WORK_TREE',
+  'GIT_INDEX_FILE',
+  'GIT_COMMON_DIR',
+  'GIT_OPTIONAL_LOCKS',
+]);
+
+const RECEIPT_JS_RUNNERS = new Set(['pnpm', 'pnpx', 'bun', 'bunx', 'npm', 'npx', 'yarn']);
+const RECEIPT_REJECTED_RUNNER_FLAGS = new Set([
+  '-C', '--dir', '--cwd', '--prefix', '--filter', '-F', '--filter-prod',
+  '-w', '--workspace', '--workspaces', '-c', '--config',
+]);
+
+function hasCrossRepoOrFilteredRunnerFlag(cmd: string, args: readonly string[]): boolean {
+  const base = path.basename(cmd.trim()).toLowerCase().replace(/\.(?:exe|cmd|bat)$/i, '');
+  if (!RECEIPT_JS_RUNNERS.has(base)) return false;
+  let sawFirstPositional = false;
+  for (let i = 0; i < args.length; i++) {
+    const tok = args[i];
+    if (tok === undefined || tok === '--') break;
+    if (!tok.startsWith('-')) {
+      if (!sawFirstPositional) {
+        sawFirstPositional = true;
+        if (base === 'yarn' && tok === 'workspace') return true;
+      }
+      continue;
+    }
+    const eqIdx = tok.indexOf('=');
+    const flag = eqIdx === -1 ? tok : tok.slice(0, eqIdx);
+    if (RECEIPT_REJECTED_RUNNER_FLAGS.has(flag)) return true;
+    if (
+      (tok.startsWith('-C') && tok.length > 2)
+      || (tok.startsWith('-F') && tok.length > 2)
+      || (tok.startsWith('-w') && tok.length > 2)
+    ) {
+      return true;
+    }
   }
+  return false;
+}
+
+function getSanitizedGitEnv(): Record<string, string | undefined> {
+  const env: Record<string, string | undefined> = {};
+  for (const [key, value] of Object.entries(process.env)) {
+    if (SANITIZED_GIT_ENV_KEYS.has(key.toUpperCase())) continue;
+    env[key] = value;
+  }
+  env['GIT_OPTIONAL_LOCKS'] = '0';
   return env;
 }
 
@@ -91,6 +139,7 @@ function lookupPackageTestScript(cwd: string, scriptName: string): { tool: strin
   if (typeof scriptVal !== 'string' || scriptVal.trim().length === 0) return null;
   const toks = tokenizeSimpleShellCmd(scriptVal.trim());
   if (toks === null || toks.length === 0) return null;
+  if (hasCrossRepoOrFilteredRunnerFlag(toks[0] ?? '', toks.slice(1))) return null;
   return unwrapRunnerCommand(toks[0] ?? '', toks.slice(1));
 }
 
@@ -99,6 +148,7 @@ export function extractTestInvocation(
   args: readonly string[],
   cwd: string,
 ): { runner: TestReceiptRunner; rawTargets: string[]; isFullSuite: boolean } | null {
+  if (hasCrossRepoOrFilteredRunnerFlag(cmd, args)) return null;
   const firstUnwrapped = unwrapRunnerCommand(cmd, args);
   if (firstUnwrapped === null) return null;
   let tool = firstUnwrapped.tool.toLowerCase();
@@ -116,13 +166,13 @@ export function extractTestInvocation(
   let scanArgs: readonly string[];
   if (tool === 'vitest') {
     runner = 'vitest';
-    const subIdx = skipLeadingFlags(rest, 0, TEST_VALUE_FLAGS);
+    const subIdx = skipLeadingFlags(rest, 0, TEST_VALUE_FLAGS, isOptionalTestFlagValue);
     const sub = rest[subIdx];
-    if (sub === 'bench' || sub === 'typecheck' || sub === 'watch' || sub === 'dev') return null;
+    if (sub === 'bench' || sub === 'typecheck' || sub === 'watch' || sub === 'dev' || sub === 'list' || sub === 'related' || sub === 'init') return null;
     scanArgs = sub === 'run' ? [...rest.slice(0, subIdx), ...rest.slice(subIdx + 1)] : rest;
   } else if (tool === 'playwright') {
     runner = 'playwright';
-    const subIdx = skipLeadingFlags(rest, 0, TEST_VALUE_FLAGS);
+    const subIdx = skipLeadingFlags(rest, 0, TEST_VALUE_FLAGS, isOptionalTestFlagValue);
     if (rest[subIdx] !== 'test') return null;
     scanArgs = [...rest.slice(0, subIdx), ...rest.slice(subIdx + 1)];
   } else if (tool === 'bun-test') {
@@ -143,13 +193,14 @@ export function extractTestInvocation(
       const flag = eqIdx >= 0 ? tok.slice(0, eqIdx) : tok;
       const inlineVal = eqIdx >= 0 ? tok.slice(eqIdx + 1) : undefined;
       if (SUBSET_REJECT_FLAGS.has(flag)) return null;
+      if (eqIdx < 0 && flag.length > 2 && /^-[tgcx]/.test(flag)) return null;
       if (flag === '--project') {
         const projVal = inlineVal ?? scanArgs[i + 1];
         if (runner !== 'playwright' || projVal !== 'api') return null;
         if (inlineVal === undefined) i++;
         continue;
       }
-      if (inlineVal === undefined && TEST_VALUE_FLAGS.has(flag)) i++;
+      if (inlineVal === undefined && (TEST_VALUE_FLAGS.has(flag) || isOptionalTestFlagValue(flag, scanArgs[i + 1]))) i++;
       continue;
     }
     if (tok.startsWith('-') || tok.includes('*') || tok.includes('?') || LINE_FILTER_SUFFIX_RE.test(tok)) return null;
@@ -158,22 +209,22 @@ export function extractTestInvocation(
   return { runner, rawTargets, isFullSuite: rawTargets.length === 0 };
 }
 
-function collectTestFilesUnderDir(absDir: string, repoRoot: string, runner: TestReceiptRunner, out: Set<string>): void {
+function collectTestFilesUnderDir(absDir: string, repoRoot: string, runner: TestReceiptRunner, out: Set<string>): boolean {
   let entries: fs.Dirent[];
-  try { entries = fs.readdirSync(absDir, { withFileTypes: true }); } catch { return; }
+  try { entries = fs.readdirSync(absDir, { withFileTypes: true }); } catch { return false; }
+  const extRe = runner === 'playwright' ? PLAYWRIGHT_SPEC_EXT_RE : UNIT_TEST_EXT_RE;
   for (const entry of entries) {
     if (entry.isSymbolicLink()) continue;
-    const full = path.join(absDir, entry.name);
     if (entry.isDirectory()) {
-      if (!IGNORED_SCAN_DIRS.has(entry.name)) collectTestFilesUnderDir(full, repoRoot, runner, out);
-    } else if (entry.isFile() && TEST_FILE_EXT_RE.test(entry.name)) {
-      const isSpec = /\.spec\./i.test(entry.name);
-      if (runner === 'playwright' && !isSpec) continue;
-      if (runner !== 'playwright' && isSpec) continue;
-      const rel = path.relative(repoRoot, full).replace(/\\/g, '/');
-      if (!rel.startsWith('..') && !path.isAbsolute(rel)) out.add(rel);
+      if (!IGNORED_SCAN_DIRS.has(entry.name) && !collectTestFilesUnderDir(path.join(absDir, entry.name), repoRoot, runner, out)) {
+        return false;
+      }
+    } else if (entry.isFile() && extRe.test(entry.name)) {
+      const rel = path.relative(repoRoot, path.join(absDir, entry.name)).replace(/\\/g, '/');
+      if (rel !== '..' && !rel.startsWith('../') && !path.isAbsolute(rel)) out.add(rel);
     }
   }
+  return true;
 }
 
 function resolveConcreteTestFiles(
@@ -185,19 +236,27 @@ function resolveConcreteTestFiles(
 ): string[] {
   const out = new Set<string>();
   if (isFullSuite) {
-    collectTestFilesUnderDir(repoRoot, repoRoot, runner, out);
+    const scanRoot = path.resolve(cwd);
+    if (!isRealPathContained(scanRoot, repoRoot)) return [];
+    if (!collectTestFilesUnderDir(scanRoot, repoRoot, runner, out)) return [];
     return Array.from(out).sort();
   }
+  const realpathCache = new Map<string, string | null>();
+  const lstats = new Map<string, 'file' | 'dir' | 'symlink' | null>();
+  const probeCache: RealPathProbeCache = { dirents: new Map(), direntMaps: new Map(), realpaths: realpathCache, lstats };
   for (const raw of rawTargets) {
     const abs = path.resolve(cwd, raw);
     const relFromRoot = path.relative(repoRoot, abs);
-    if (relFromRoot.startsWith('..') || path.isAbsolute(relFromRoot)) continue;
+    const normRel = relFromRoot.replace(/\\/g, '/');
+    if (normRel === '..' || normRel.startsWith('../') || path.isAbsolute(relFromRoot)) return [];
     const st = fs.lstatSync(abs, { throwIfNoEntry: false });
-    if (st === undefined || st.isSymbolicLink() || !isRealPathContained(abs, repoRoot)) continue;
+    if (st === undefined || st.isSymbolicLink()) return [];
+    lstats.set(abs, st.isDirectory() ? 'dir' : 'file');
+    if (!isRealPathContained(abs, repoRoot, realpathCache, probeCache)) return [];
     if (st.isDirectory()) {
-      collectTestFilesUnderDir(abs, repoRoot, runner, out);
+      if (!collectTestFilesUnderDir(abs, repoRoot, runner, out)) return [];
     } else if (st.isFile() && TEST_FILE_EXT_RE.test(abs)) {
-      out.add(relFromRoot.replace(/\\/g, '/'));
+      out.add(normRel);
     }
   }
   return Array.from(out).sort();
@@ -223,10 +282,13 @@ function resolveGitRepoMeta(cwd: string): { repoRoot: string; gitCommonDir: stri
   }
 }
 
-function hashRegularFileNoFollow(abs: string): string | null {
-  const buf = readBoundedNoFollowBuffer(abs, MAX_DIRTY_FILE_BYTES);
-  if (buf === null) return null;
-  return crypto.createHash('sha256').update(buf).digest('hex');
+function hashRegularFileNoFollow(abs: string, expectedStat: fs.Stats): string | null {
+  try {
+    const buf = readBoundedNoFollowBuffer(abs, MAX_DIRTY_FILE_BYTES, true, expectedStat);
+    return crypto.createHash('sha256').update(buf).digest('hex');
+  } catch {
+    return null;
+  }
 }
 
 function collectDirtyFileHashes(repoRoot: string): Record<string, string> | null {
@@ -257,28 +319,35 @@ function collectDirtyFileHashes(repoRoot: string): Record<string, string> | null
   if (dirtyPaths.size > MAX_DIRTY_FILES) return null;
   const hashes: Record<string, string> = {};
   Object.setPrototypeOf(hashes, null);
+  const realpathCache = new Map<string, string | null>();
+  const lstats = new Map<string, 'file' | 'dir' | 'symlink' | null>();
+  const probeCache: RealPathProbeCache = { dirents: new Map(), direntMaps: new Map(), realpaths: realpathCache, lstats };
   for (const relPath of Array.from(dirtyPaths).sort()) {
     const abs = path.resolve(repoRoot, relPath);
     const relCheck = path.relative(repoRoot, abs);
-    if (relCheck.startsWith('..') || path.isAbsolute(relCheck)) return null;
+    if (relCheck === '..' || relCheck.startsWith(`..${path.sep}`) || path.isAbsolute(relCheck)) return null;
     const st = fs.lstatSync(abs, { throwIfNoEntry: false });
     if (st === undefined) {
       hashes[relPath] = '__DELETED__';
       continue;
     }
     if (st.isSymbolicLink() || !st.isFile() || st.size > MAX_DIRTY_FILE_BYTES) return null;
-    if (!isRealPathContained(abs, repoRoot)) return null;
-    const digest = hashRegularFileNoFollow(abs);
+    lstats.set(abs, 'file');
+    if (!isRealPathContained(abs, repoRoot, realpathCache, probeCache)) return null;
+    const digest = hashRegularFileNoFollow(abs, st);
     if (digest === null) return null;
     hashes[relPath] = digest;
   }
   return hashes;
 }
 
+function cleanupTempFile(tmpPath: string): void {
+  try { fs.unlinkSync(tmpPath); } catch { /* best-effort temp cleanup */ }
+}
+
 function compactLedgerAtomically(ledgerPath: string, line: string): boolean {
   try {
     const rawBuf = readBoundedNoFollowBuffer(ledgerPath, MAX_LEDGER_BYTES + 1024 * 1024);
-    if (rawBuf === null) return false;
     const kept = rawBuf.toString('utf8').trim().split('\n').slice(-(KEEP_COMPACT_LINES - 1));
     kept.push(line.trim());
     const tmpPath = `${ledgerPath}.${process.pid}.${crypto.randomBytes(4).toString('hex')}.tmp`;
@@ -286,7 +355,8 @@ function compactLedgerAtomically(ledgerPath: string, line: string): boolean {
     try {
       fs.renameSync(tmpPath, ledgerPath);
     } catch {
-      try { fs.unlinkSync(tmpPath); } catch { /* best-effort temp cleanup */ }
+      cleanupTempFile(tmpPath);
+      return false;
     }
     return true;
   } catch {
@@ -310,7 +380,11 @@ function appendReceiptAtomically(gitCommonDir: string, receipt: TestReceiptRecor
   if (existingStat !== undefined && existingStat.size >= MAX_LEDGER_BYTES) {
     if (compactLedgerAtomically(ledgerPath, line)) return;
   }
-  const fd = fs.openSync(ledgerPath, fs.constants.O_WRONLY | fs.constants.O_CREAT | fs.constants.O_APPEND | (fs.constants.O_NOFOLLOW ?? 0), 0o600);
+  const noFollow = fs.constants.O_NOFOLLOW ?? 0;
+  const openFlags = existingStat === undefined
+    ? (fs.constants.O_WRONLY | fs.constants.O_CREAT | fs.constants.O_EXCL | noFollow)
+    : (fs.constants.O_WRONLY | fs.constants.O_APPEND | noFollow);
+  const fd = fs.openSync(ledgerPath, openFlags, 0o600);
   try {
     const fstat = fs.fstatSync(fd);
     if (!fstat.isFile()) return;
@@ -327,7 +401,6 @@ function appendReceiptAtomically(gitCommonDir: string, receipt: TestReceiptRecor
 export function recordTestReceiptBestEffort(opts: {
   payload: ExecPayload;
   cwd: string;
-  cmd: string;
   status: 'success' | 'error';
   exitCode: number | null;
   durationMs: number;
@@ -335,6 +408,14 @@ export function recordTestReceiptBestEffort(opts: {
 }): void {
   if (opts.status !== 'success' || opts.exitCode !== 0 || opts.timedOut || opts.payload.type !== 'command') return;
   if (process.env['AGENT_EXEC_DISABLE_TEST_RECEIPTS'] === '1') return;
+  const rawPayloadCwd = typeof opts.payload.cwd === 'string' ? opts.payload.cwd.trim() : '';
+  if (
+    opts.payload.target === 'wsl2'
+    && rawPayloadCwd.length > 0
+    && ((rawPayloadCwd.startsWith('/') && !WSL_MNT_PREFIX_RE.test(rawPayloadCwd)) || rawPayloadCwd.startsWith('~'))
+  ) {
+    return;
+  }
   try {
     const logicalCmd = opts.payload.command.trim();
     const logicalArgs = opts.payload.args ?? [];

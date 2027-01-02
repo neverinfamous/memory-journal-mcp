@@ -5,11 +5,11 @@ import path from 'node:path';
 import os from 'node:os';
 import { hasUnsafeWin32PathSyntax, isPathContained, safeLstatSync } from './path-safety.js';
 export { safeLstatSync };
-import { ANSI_RESET, ANSI_WARN } from './ansi.js';
+import { ANSI_RESET, ANSI_WARN, sanitizeBannerToken } from './ansi.js';
 
 import { sendWebhookWithReporter, type WebhookVars } from './webhook-client.js';
 import { recordAgentIssue } from './issue-log.js';
-import { redactTelemetryText } from './redaction.js';
+import { redactTelemetryTail, redactTelemetryText } from './redaction.js';
 export { redactTelemetryText, redactPayloadForLog, sanitizeLoggedIssuePayload } from './redaction.js';
 export { appendExecutionEventLog, recordAgentIssue } from './issue-log.js';
 export {
@@ -25,7 +25,7 @@ export function setLastStderrTail(tail: string): void {
 }
 
 export function getLastStderrTail(maxChars = 500): string {
-  return lastStderrTail.length > maxChars ? lastStderrTail.slice(-maxChars) : lastStderrTail;
+  return redactTelemetryTail(lastStderrTail, maxChars);
 }
 
 /** [INTENT]: Emit informational 💡 AGENT INTERCEPT notices only when AGENT_EXEC_VERBOSE is opted in. */
@@ -55,7 +55,7 @@ interface NativeBinaryCacheState {
 let nativeBinaryCacheState: NativeBinaryCacheState | null = null;
 
 function getNativeBinaryCacheState(): NativeBinaryCacheState {
-  const rawPath = process.env['PATH'] ?? process.env['Path'] ?? '';
+  const rawPath = process.env['PATH'] ?? '';
   const isWin = process.platform === 'win32';
   const rawPathext = isWin ? (process.env['PATHEXT'] ?? '.COM;.EXE;.BAT;.CMD') : '';
   if (nativeBinaryCacheState !== null && nativeBinaryCacheState.rawPath === rawPath && nativeBinaryCacheState.rawPathext === rawPathext) {
@@ -104,7 +104,7 @@ function isWindowsSymlinkExecFallback(full: string): boolean {
   } catch (lstatErr: unknown) {
     const lCode = errorCodeOf(lstatErr);
     if (lCode !== 'ENOENT' && lCode !== 'ENOTDIR' && lCode !== 'EACCES') {
-      console.error(`⚠️ Binary lstat probe warning (${redactTelemetryText(full)}): ${redactTelemetryText(lstatErr instanceof Error ? lstatErr.message : String(lstatErr))}`);
+      console.error(`⚠️ Binary lstat probe warning (${sanitizeBannerToken(redactTelemetryText(full))}): ${sanitizeBannerToken(redactTelemetryText(lstatErr instanceof Error ? lstatErr.message : String(lstatErr)))}`);
     }
     return false;
   }
@@ -118,7 +118,7 @@ function isAccessibleExecutable(full: string, isWin: boolean): boolean {
     const code = errorCodeOf(err) ?? '';
     if (isWin && (code === 'EACCES' || code === 'EPERM')) return isWindowsSymlinkExecFallback(full);
     if (code !== 'ENOENT' && code !== 'ENOTDIR' && code !== 'EACCES' && code !== 'EPERM') {
-      console.error(`⚠️ Binary stat probe warning (${redactTelemetryText(full)}): ${redactTelemetryText(err instanceof Error ? err.message : String(err))}`);
+      console.error(`⚠️ Binary stat probe warning (${sanitizeBannerToken(redactTelemetryText(full))}): ${sanitizeBannerToken(redactTelemetryText(err instanceof Error ? err.message : String(err)))}`);
     }
     return false;
   }
@@ -240,7 +240,7 @@ function isContainedInRealDir(targetPath: string, baseDir: string): boolean {
   } catch (err: unknown) {
     const code = errorCodeOf(err);
     if (code !== 'ENOENT' && code !== 'ENOTDIR') {
-      console.error(`⚠️ Containment realpath warning (${redactTelemetryText(targetPath)}): ${redactTelemetryText(err instanceof Error ? err.message : String(err))}`);
+      console.error(`⚠️ Containment realpath warning (${sanitizeBannerToken(redactTelemetryText(targetPath))}): ${sanitizeBannerToken(redactTelemetryText(err instanceof Error ? err.message : String(err)))}`);
     }
     return false;
   }
@@ -261,6 +261,7 @@ function isUnderTempRoot(resolvedDir: string): boolean {
   return rel === '' || (rel !== '..' && !rel.startsWith(`..${path.sep}`) && !path.isAbsolute(rel));
 }
 
+// [BOUNDARY]: Walks upward for a non-symlink `.agents` directory and stops (returning `null`) at the `.git` boundary or filesystem root (rejecting unsafe Win32 syntax); skips cache under `os.tmpdir()` unless `BENCHMARK=true`.
 export function findEcosystemRoot(startDir: string): string | null {
   if (startDir.length === 0 || startDir.includes('\0') || hasUnsafeWin32PathSyntax(startDir)) return null;
   const startResolved = path.resolve(startDir);

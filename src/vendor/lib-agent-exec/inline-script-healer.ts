@@ -4,12 +4,14 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { classifyShortInlineFlag } from './argv/shell-cli-parsers.js';
 import { hasUnsafeNodeOptions } from './environment.js';
-import { createCodeScanState, healStrippedSqlTemplateLiterals, stepCodeScanState } from './eval-healer.js';
+import { healStrippedSqlTemplateLiterals } from './eval-healer.js';
+import { healStrippedStringRawLiterals, prependPythonSysPath } from './inline-script-helpers.js';
+export { healStrippedStringRawLiterals };
 import { healEvalCodePathHallucinations } from './path-eval-healer.js';
 import { ensureSafeTempDir, getScopedTempDirPath } from './path-safety.js';
+import { sanitizeBannerToken } from './ansi.js';
 import { RESOLVER_IMPORT_FLAG, RESOLVER_MODULE_PATH, RESOLVER_MODULE_URL } from './resolver-flag.js';
 import { emitInterceptBanner } from './utils.js';
-import { ANSI_RESET, ANSI_WARN } from './ansi.js';
 
 export { RESOLVER_IMPORT_FLAG };
 let resolverModuleExists: boolean | undefined;
@@ -38,7 +40,7 @@ function registerTempScriptCleanup(tmpFile: string): void {
       } catch (err: unknown) {
         const code = err !== null && typeof err === 'object' && 'code' in err ? err.code : undefined;
         if (code !== 'ENOENT') {
-          console.error(`⚠️ Inline temp script cleanup error (${filePath}): ${err instanceof Error ? err.message : String(err)}`);
+          console.error(`⚠️ Inline temp script cleanup error (${sanitizeBannerToken(filePath)}): ${sanitizeBannerToken(err instanceof Error ? err.message : String(err))}`);
         }
       }
     }
@@ -94,87 +96,6 @@ export interface InlineScriptDetails {
   scriptContent: string;
   inputType: 'module' | 'commonjs' | null;
   stripIndices: number[];
-}
-
-function findStringRawEndIdx(code: string, startIdx: number): number {
-  let parenDepth = 0;
-  let bracketDepth = 0;
-  let braceDepth = 0;
-  for (let k = startIdx; k < code.length; k++) {
-    const c = code[k];
-    if (c === '(') parenDepth++;
-    else if (c === ')') {
-      if (parenDepth === 0) return k;
-      parenDepth--;
-    } else if (c === '[') bracketDepth++;
-    else if (c === ']') {
-      if (bracketDepth === 0) return k;
-      bracketDepth--;
-    } else if (c === '{') braceDepth++;
-    else if (c === '}') {
-      if (braceDepth === 0) return k;
-      braceDepth--;
-    } else if (parenDepth === 0 && bracketDepth === 0 && braceDepth === 0 && (c === ',' || c === ';' || c === '\n' || c === '\r')) {
-      return k;
-    }
-  }
-  return code.length;
-}
-
-const PREV_IDENT_RE = /[A-Za-z0-9_$.]/;
-const STRING_RAW_PATH_START_RE = /(?:[a-zA-Z]:[/\\]|[/\\]|\.\.?[/\\])/y;
-const STRING_RAW_ESCAPE_RE = /(?<!\\)(\\*)(`|\$\{)/g;
-const STRING_RAW_JUMP_RE = /[{}'"`/]|String\.raw/g;
-
-function tryHealStringRawAt(code: string, idx: number): { startIdx: number; endIdx: number; literal: string } | null {
-  if (idx > 0 && PREV_IDENT_RE.test(code[idx - 1] ?? '')) return null;
-  const startIdx = idx + 10;
-  STRING_RAW_PATH_START_RE.lastIndex = startIdx;
-  if (!STRING_RAW_PATH_START_RE.test(code)) {
-    return null;
-  }
-  const endIdx = findStringRawEndIdx(code, startIdx);
-  if (endIdx <= startIdx) return null;
-  const rawBody = code.slice(startIdx, endIdx)
-    .replace(STRING_RAW_ESCAPE_RE, (_m, slashes: string, tok: string) => (slashes.length % 2 === 1 ? `${slashes}${tok}` : `${slashes}\\${tok}`));
-  let trailingSlashes = 0;
-  for (let k = rawBody.length - 1; k >= 0 && rawBody[k] === '\\'; k--) trailingSlashes++;
-  const safeBody = trailingSlashes % 2 === 1 ? `${rawBody.slice(0, -1)}\${'\\\\'}` : rawBody;
-  return { startIdx, endIdx, literal: `\`${safeBody}\`` };
-}
-
-// [INTENT]: Restores backtick template literals on String.raw`...` path expressions stripped by PowerShell double-quoting (e.g. String.rawC:\path\file -> String.raw`C:\path\file`).
-export function healStrippedStringRawLiterals(code: string, deferredLogs?: string[]): string {
-  if (!code.includes('String.raw')) return code;
-  let result = '';
-  let lastCopied = 0;
-  let healedCount = 0;
-  const scanState = createCodeScanState();
-  STRING_RAW_JUMP_RE.lastIndex = 0;
-  let m: RegExpExecArray | null;
-  while ((m = STRING_RAW_JUMP_RE.exec(code)) !== null) {
-    const i = m.index;
-    const nextScanIdx = stepCodeScanState(code, i, scanState);
-    if (nextScanIdx !== null) {
-      STRING_RAW_JUMP_RE.lastIndex = nextScanIdx + 1;
-      continue;
-    }
-    if (m[0] !== 'String.raw') continue;
-    const healed = tryHealStringRawAt(code, i);
-    if (healed === null) continue;
-    result += `${code.slice(lastCopied, healed.startIdx)}${healed.literal}`;
-    lastCopied = healed.endIdx;
-    STRING_RAW_JUMP_RE.lastIndex = healed.endIdx;
-    healedCount++;
-  }
-
-  if (healedCount === 0) return code;
-
-  result += code.slice(lastCopied);
-  const banner = `\n${ANSI_WARN}   🛠️ AUTONOMOUS HEALING: Detected unquoted String.raw path from PowerShell backtick stripping. Restoring template literal... (Frictionless Recovery)${ANSI_RESET}`;
-  if (deferredLogs !== undefined) deferredLogs.push(banner);
-  else console.error(banner);
-  return result;
 }
 
 export function buildCwdNodeModulePaths(cwd: string, existingNodePath?: string): string {
@@ -233,6 +154,7 @@ export function configureCwdModuleResolution(
     return;
   }
 
+  // [INVARIANT]: Intentionally ignore caller payloadEnv.NODE_PATH (blocked key) so untrusted payloads cannot inject module paths.
   const baseNodePath =
     readEnvCaseInsensitive(envOverrides, 'NODE_PATH') ??
     readEnvCaseInsensitive(process.env, 'NODE_PATH');
@@ -359,54 +281,37 @@ export function getInlineScriptDetails(interpreter: string, args: readonly strin
     : null;
 }
 
-function prependPythonSysPath(scriptContent: string): string {
-  const lines = scriptContent.split('\n');
-  let insertIdx = 0;
-  let inFutureParens = false;
-  let inFutureContinuation = false;
-  let inDocstring: string | null = null;
-  let pastHeader = false;
-  while (insertIdx < lines.length) {
-    const trimmed = (lines[insertIdx] ?? '').trim();
-    if (inDocstring !== null) {
-      if (trimmed.includes(inDocstring)) inDocstring = null;
-      insertIdx++;
-      continue;
+
+
+function spliceRewrittenScriptArgs(
+  args: string[],
+  startIdx: number,
+  flagIdx: number,
+  isAttachedEq: boolean,
+  attachedPrefix: string | undefined,
+  stripIndices: readonly number[],
+  tmpFile: string,
+): void {
+  const absFlagIdx = startIdx + flagIdx;
+  const flagSpan = isAttachedEq ? 1 : 2;
+  const sortedStrip = [...stripIndices]
+    .map(idx => startIdx + idx)
+    .sort((a, b) => b - a);
+  for (const absStripIdx of sortedStrip) {
+    if (absStripIdx >= absFlagIdx + flagSpan) {
+      args.splice(absStripIdx, 1);
     }
-    if (inFutureParens) {
-      if (trimmed.includes(')')) inFutureParens = false;
-      insertIdx++;
-      continue;
-    }
-    if (inFutureContinuation) {
-      inFutureContinuation = trimmed.endsWith('\\');
-      insertIdx++;
-      continue;
-    }
-    if (trimmed.length === 0 || trimmed.startsWith('#')) {
-      insertIdx++;
-      continue;
-    }
-    if (!pastHeader && (trimmed.startsWith('"""') || trimmed.startsWith("'''"))) {
-      const q = trimmed.slice(0, 3);
-      if (trimmed.indexOf(q, 3) === -1) inDocstring = q;
-      pastHeader = true;
-      insertIdx++;
-      continue;
-    }
-    if (/^from\s+__future__\s+import\b/.test(trimmed)) {
-      if (trimmed.includes('(') && !trimmed.includes(')')) inFutureParens = true;
-      else if (trimmed.endsWith('\\')) inFutureContinuation = true;
-      pastHeader = true;
-      insertIdx++;
-      continue;
-    }
-    break;
   }
-  const injectLine = "import sys; sys.path.insert(0, '')";
-  return [...lines.slice(0, insertIdx), injectLine, ...lines.slice(insertIdx)].join('\n');
+  if (attachedPrefix !== undefined) args.splice(absFlagIdx, flagSpan, attachedPrefix, tmpFile);
+  else args.splice(absFlagIdx, flagSpan, tmpFile);
+  for (const absStripIdx of sortedStrip) {
+    if (absStripIdx < absFlagIdx) {
+      args.splice(absStripIdx, 1);
+    }
+  }
 }
 
+// [SIDE-EFFECT]: Mutates args and envOverrides in place, writes a 0o600 exit-cleaned temp file, emits the intercept banner on stderr, and flushes deferredLogs after onSync?.().
 export function rewriteInlineScriptToTempFile(params: {
   interpreterName: string;
   args: string[];
@@ -426,6 +331,9 @@ export function rewriteInlineScriptToTempFile(params: {
   }
 
   const { flagIdx, isPrint, isAttachedEq, attachedPrefix, scriptContent, inputType, stripIndices } = details;
+  if (isPrint && inputType === 'module') {
+    return null;
+  }
   emitInterceptBanner(`\n   💡 AGENT INTERCEPT: Transparently rewriting inline ${interpreterName} script to a temporary file execution to avoid quoting bugs... (Frictionless Recovery)`);
 
   const lowerInterp = interpreterName.toLowerCase();
@@ -455,7 +363,8 @@ export function rewriteInlineScriptToTempFile(params: {
       );
 
   if (isPrint) {
-    fileContent = `try {\n  const __res = eval(${JSON.stringify(fileContent)});\n  if (__res !== undefined) console.log(__res);\n} catch (__err) {\n  if (!(__err instanceof SyntaxError)) throw __err;\n  ${fileContent}\n}\n`;
+    // [INVARIANT]: `__ran` flips before user code executes, so only a parse-time SyntaxError falls back to raw execution (a runtime SyntaxError such as `JSON.parse('{bad')` must not re-run side effects).
+    fileContent = `let __ran = false;\ntry {\n  const __res = eval("__ran = true;\\n" + ${JSON.stringify(fileContent)});\n  if (__res !== undefined) console.log(__res);\n} catch (__err) {\n  if (__ran || !(__err instanceof SyntaxError)) throw __err;\n  ${fileContent}\n}\n`;
   }
 
   if (!skipHostProbe && !lowerInterp.startsWith('python')) {
@@ -465,23 +374,7 @@ export function rewriteInlineScriptToTempFile(params: {
   fs.writeFileSync(tmpFile, fileContent, { flag: 'wx', mode: 0o600 });
   registerTempScriptCleanup(tmpFile);
 
-  const absFlagIdx = startIdx + flagIdx;
-  const flagSpan = isAttachedEq ? 1 : 2;
-  const sortedStrip = [...stripIndices]
-    .map(idx => startIdx + idx)
-    .sort((a, b) => b - a);
-  for (const absStripIdx of sortedStrip) {
-    if (absStripIdx >= absFlagIdx + flagSpan) {
-      args.splice(absStripIdx, 1);
-    }
-  }
-  if (attachedPrefix !== undefined) args.splice(absFlagIdx, flagSpan, attachedPrefix, tmpFile);
-  else args.splice(absFlagIdx, flagSpan, tmpFile);
-  for (const absStripIdx of sortedStrip) {
-    if (absStripIdx < absFlagIdx) {
-      args.splice(absStripIdx, 1);
-    }
-  }
+  spliceRewrittenScriptArgs(args, startIdx, flagIdx, isAttachedEq, attachedPrefix, stripIndices, tmpFile);
   onSync?.();
   for (const line of deferredLogs) console.error(line);
 
