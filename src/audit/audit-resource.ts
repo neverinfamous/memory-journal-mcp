@@ -211,6 +211,7 @@ export function sanitizeAuditEntryForEgress(e: AuditEntry): AuditEntry {
     }
     const safeSandbox = sanitizeSandboxAuditMetrics(e.sandboxMetrics)
     if (safeSandbox !== undefined) base.sandboxMetrics = safeSandbox
+    if (e.useTestDb === true) base.useTestDb = true
     if (cleanArgs !== undefined) base.args = cleanArgs
     return base
 }
@@ -242,6 +243,9 @@ function formatAuditEntryYaml(e: AuditEntry, preSanitized = false): string {
     }
     if (safe.projectNumber !== undefined) {
         parts.push(`  project_number: ${String(safe.projectNumber)}`)
+    }
+    if (safe.useTestDb === true) {
+        parts.push('  use_test_db: true')
     }
     if (safe.tokenEstimate !== undefined) {
         parts.push(`  token_estimate: ${String(safe.tokenEstimate)}`)

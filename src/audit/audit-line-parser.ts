@@ -42,6 +42,7 @@ function buildParsedAuditEntry(rec: Record<string, unknown>): AuditEntry | null 
     if (rec['category'] !== undefined && typeof rec['category'] !== 'string') return null
     if (rec['workspaceId'] !== undefined && typeof rec['workspaceId'] !== 'string') return null
     if (rec['projectNumber'] !== undefined && typeof rec['projectNumber'] !== 'number') return null
+    if (rec['useTestDb'] !== undefined && typeof rec['useTestDb'] !== 'boolean') return null
     const sandboxMetrics = sanitizeSandboxAuditMetrics(rec['sandboxMetrics'])
     return {
         timestamp: rec['timestamp'],
@@ -60,6 +61,7 @@ function buildParsedAuditEntry(rec: Record<string, unknown>): AuditEntry | null 
         ...(sandboxMetrics !== undefined ? { sandboxMetrics } : {}),
         ...(typeof rec['workspaceId'] === 'string' ? { workspaceId: rec['workspaceId'] } : {}),
         ...(typeof rec['projectNumber'] === 'number' ? { projectNumber: rec['projectNumber'] } : {}),
+        ...(rec['useTestDb'] === true ? { useTestDb: true } : {}),
     }
 }
 

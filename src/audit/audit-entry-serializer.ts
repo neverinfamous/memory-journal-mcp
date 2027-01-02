@@ -30,6 +30,7 @@ function capBoundedAuditEntry(entry: AuditEntry, lineBytes: number): AuditEntry 
         ...(entry.sandboxMetrics !== undefined ? { sandboxMetrics: entry.sandboxMetrics } : {}),
         ...(entry.workspaceId !== undefined ? { workspaceId: capAuditString(entry.workspaceId, 255) } : {}),
         ...(entry.projectNumber !== undefined ? { projectNumber: entry.projectNumber } : {}),
+        ...(entry.useTestDb === true ? { useTestDb: true } : {}),
         success: entry.success,
         ...(boundedError !== undefined ? { error: boundedError } : {}),
         ...(entry.args !== undefined ? { args: { _truncated: true, originalBytes: lineBytes } } : {}),
@@ -60,6 +61,7 @@ function serializeAuditEntryWithFallback(target: AuditEntry): string {
             ...(target.sandboxMetrics !== undefined ? { sandboxMetrics: target.sandboxMetrics } : {}),
             ...(target.workspaceId !== undefined ? { workspaceId: target.workspaceId } : {}),
             ...(target.projectNumber !== undefined ? { projectNumber: target.projectNumber } : {}),
+            ...(target.useTestDb === true ? { useTestDb: true } : {}),
             success: target.success,
             ...(target.error !== undefined ? { error: target.error.slice(0, 4096) } : {}),
             args: { _serializationError: 'Audit args could not be JSON serialized' },
@@ -90,6 +92,7 @@ export function serializeBoundedAuditEntry(entry: AuditEntry): string {
         tokenEstimate: entry.tokenEstimate,
         ...(entry.workspaceId !== undefined ? { workspaceId: capAuditString(entry.workspaceId, 255) } : {}),
         ...(entry.projectNumber !== undefined ? { projectNumber: entry.projectNumber } : {}),
+        ...(entry.useTestDb === true ? { useTestDb: true } : {}),
         success: entry.success,
         args: { _truncated: true, originalBytes: lineBytes },
     })

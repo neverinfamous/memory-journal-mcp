@@ -252,7 +252,7 @@ export function getConsolidationTools(context: ToolContext): ToolDefinition[] {
             name: 'get_consolidation_plan',
             title: 'Get Consolidation Plan',
             description:
-                'Run a deterministic, read-only SQLite scan returning scope mismatches, non-primary entry types, failed non-zero trust rows, >14d compaction backlogs, recent 14d orphans, synonym tag clusters, pending/stale anchor backlogs by workspace, and audit_runs ledger anomalies.',
+                'Run a deterministic, read-only SQLite scan returning scope mismatches, non-primary entry types, failed non-zero trust rows, >14d compaction backlogs (compactionBacklog.byWorkspace[].sampleIds), recent 14d orphans, synonym tag clusters, pending/stale anchor backlogs by workspace, and audit_runs ledger anomalies.',
             group: 'admin',
             inputSchema: GetConsolidationPlanSchemaMcp,
             outputSchema: GetConsolidationPlanOutputSchema,

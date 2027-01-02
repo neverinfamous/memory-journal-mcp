@@ -122,14 +122,16 @@ export class AuditLogger {
     logDenial(
         toolName: string,
         reason: string,
-        context?: { user?: string | null; scopes?: string[]; category?: AuditEntry['category']; scope?: string; requestId?: string; sessionId?: string }
+        context?: { user?: string | null; scopes?: string[]; category?: AuditEntry['category']; scope?: string; requestId?: string; sessionId?: string; useTestDb?: boolean }
     ): void {
         const safeTool = scrubBoundedLogString(toolName, sanitizeErrorForLogging).replace(/[\r\n]+/g, ' ')
         const safeReason = scrubBoundedLogString(reason, sanitizeErrorForLogging).replace(/[\r\n]+/g, ' ')
+        const reqCtx = getRequestContext()
+        const isTestDb = context?.useTestDb === true || reqCtx?.useTestDb === true
         this.log({
             timestamp: new Date().toISOString(),
             requestId: context?.requestId ?? `denied-${Date.now().toString()}`,
-            sessionId: context?.sessionId ?? getRequestContext()?.sessionId ?? undefined,
+            sessionId: context?.sessionId ?? reqCtx?.sessionId ?? undefined,
             tool: safeTool,
             category: context?.category ?? 'read',
             scope: context?.scope ?? '',
@@ -138,6 +140,7 @@ export class AuditLogger {
             durationMs: 0,
             success: false,
             error: `Access Denied: ${safeReason}`,
+            ...(isTestDb ? { useTestDb: true } : {}),
         })
     }
 

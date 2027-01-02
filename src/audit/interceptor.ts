@@ -84,6 +84,7 @@ function buildToolAuditEntry(params: {
     error: string | undefined
     tokenEstimate: number | undefined
     sandboxMetrics?: SandboxAuditMetrics | undefined
+    useTestDb?: boolean | undefined
     redact: boolean
     args: unknown
     scopeMeta: AuditScopeMetadata
@@ -137,6 +138,7 @@ function buildToolAuditEntry(params: {
         ...(scopeMeta.projectNumber !== undefined
             ? { projectNumber: scopeMeta.projectNumber }
             : {}),
+        ...(params.useTestDb === true ? { useTestDb: true } : {}),
     }
 }
 
@@ -197,6 +199,7 @@ async function executeAuditedTool<T>(
     const user = authCtx?.authenticated === true ? (authCtx.claims?.sub ?? null) : null
     const scopes = getGrantedAuthScopes(authCtx)
     const sessionId = reqCtx?.sessionId
+    const useTestDb = reqCtx?.useTestDb === true ? true : undefined
     const scopeMeta = resolveToolCallAuditScope(
         toolName,
         args,
@@ -239,6 +242,7 @@ async function executeAuditedTool<T>(
                 error,
                 tokenEstimate,
                 sandboxMetrics,
+                useTestDb,
                 redact: auditLogger.config.redact,
                 args,
                 scopeMeta,
@@ -456,6 +460,7 @@ export async function auditOperation<T>(
             ...(tokenEstimate !== undefined ? { tokenEstimate } : {}),
             ...(workspaceId !== undefined ? { workspaceId } : {}),
             ...(projectNumber !== undefined ? { projectNumber } : {}),
+            ...(reqCtx?.useTestDb === true ? { useTestDb: true } : {}),
         })
     }
 }

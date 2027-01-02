@@ -16,6 +16,8 @@ import { readFile, rm, mkdtemp, stat, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { AuditLogger } from '../../src/audit/audit-logger.js'
+import { serializeBoundedAuditEntry } from '../../src/audit/audit-entry-serializer.js'
+import { parseAuditLine } from '../../src/audit/audit-line-parser.js'
 import { rotateAuditLogFiles } from '../../src/audit/audit-file-helpers.js'
 import { logger as appLogger } from '../../src/utils/logger.js'
 import type { AuditEntry, AuditConfig } from '../../src/audit/types.js'
@@ -493,6 +495,41 @@ describe('AuditLogger', () => {
                 stderrSpy.mockRestore()
                 await logger.close()
             }
+        })
+
+        it('should preserve useTestDb: true across logDenial, oversized serializer fallback, and strict parseAuditLine', async () => {
+            const logger = new AuditLogger(enabledConfig(dir))
+            try {
+                logger.logDenial('delete_entry', 'forbidden', { useTestDb: true })
+                await logger.flush()
+                const recent = await logger.recent(1)
+                expect(recent[0]?.useTestDb).toBe(true)
+            } finally {
+                await logger.close()
+            }
+
+            const oversized = fakeEntry({
+                useTestDb: true,
+                args: { blob: 'x'.repeat(300_000) },
+            })
+            const serialized = serializeBoundedAuditEntry(oversized)
+            const parsed = parseAuditLine(serialized)
+            expect(parsed?.useTestDb).toBe(true)
+            expect(parsed?.args).toMatchObject({ _truncated: true })
+
+            const falseLine = JSON.stringify({
+                ...fakeEntry(),
+                useTestDb: false,
+            })
+            const parsedFalse = parseAuditLine(falseLine)
+            expect(parsedFalse).not.toBeNull()
+            expect(parsedFalse?.useTestDb).toBeUndefined()
+
+            const spoofedLine = JSON.stringify({
+                ...fakeEntry(),
+                useTestDb: 'true',
+            })
+            expect(parseAuditLine(spoofedLine)).toBeNull()
         })
 
         it('should handle concurrent fast flushes on an empty buffer', async () => {

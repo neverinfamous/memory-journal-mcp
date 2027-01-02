@@ -64,6 +64,9 @@ export interface AuditEntry {
 
     /** Optional host-sanitized Code Mode sandbox execution telemetry (mj_execute_code and aliases matching `isExecuteCodeAuditToolName()`) */
     sandboxMetrics?: SandboxAuditMetrics | undefined
+
+    /** True when executed under `use_test_db: true` isolation (omitted on production requests) */
+    useTestDb?: boolean | undefined
 }
 
 /** Filters for searching the audit log */
