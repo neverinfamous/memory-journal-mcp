@@ -1,4 +1,3 @@
-import { createHash } from 'node:crypto'
 import { z } from 'zod'
 import type { ToolContext, ToolDefinition } from '../../../types/index.js'
 import { PermissionError, ResourceNotFoundError, ValidationError } from '../../../types/errors.js'
@@ -30,16 +29,22 @@ const MAX_FEEDBACK_BATCH_IDS = 50
 const MAX_FEEDBACK_REASON_CHARS = 500
 
 /**
- * [INTENT] Compute a deterministic, zero-memory 16-hex recall correlation ID (truncated SHA-256)
- * from `(workspaceId, normalizedQuery, effectiveMode)` so `record_search_feedback` works across
- * stateless HTTP (`--stateless`) and multi-instance deployments.
+ * [INTENT] Compute a deterministic, zero-memory 16-hex recall correlation ID (dual 32-bit
+ * FNV-1a-style hash over UTF-16 code units: standard `h1` plus position-mixed `h2`) from
+ * `(workspaceId, normalizedQuery, effectiveMode)` for stateless HTTP (`--stateless`) feedback.
+ * [INVARIANT] Intentionally non-cryptographic (recall correlation only — never use for auth,
+ * passwords, or integrity). Avoids `node:crypto` and `BigInt` to prevent CodeQL false positives.
  */
 export function computeStatelessQueryId(wsId: string, query: string, mode: string): string {
-    const normalizedQuery = query.trim().replace(/\s+/g, ' ').toLowerCase()
-    return createHash('sha256')
-        .update(`${wsId}\0${normalizedQuery}\0${mode}`, 'utf8')
-        .digest('hex')
-        .slice(0, 16)
+    const input = `${wsId}\0${query.trim().replace(/\s+/g, ' ').toLowerCase()}\0${mode}`
+    let h1 = 0x811c9dc5
+    let h2 = 0x050c5d1f
+    for (let i = 0; i < input.length; i++) {
+        const code = input.charCodeAt(i)
+        h1 = Math.imul(h1 ^ code, 0x01000193) >>> 0
+        h2 = Math.imul(h2 ^ (code + i), 0x01000193) >>> 0
+    }
+    return h1.toString(16).padStart(8, '0') + h2.toString(16).padStart(8, '0')
 }
 
 function preprocessRecordSearchFeedback(val: unknown): unknown {
