@@ -1,6 +1,6 @@
 {
   "name": "memory-journal-mcp",
-  "version": "10.4.2",
+  "version": "11.0.0",
   "description": "MCP server for persistent encrypted SQLite project memory, knowledge graphs, hybrid search, sandboxed Code Mode, multi-tenancy, GitHub integration, and OAuth 2.1.",
   "type": "module",
   "main": "dist/index.js",
