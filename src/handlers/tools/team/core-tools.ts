@@ -261,16 +261,10 @@ function executeTeamGetRecent(
         project_number,
         workspace_id
     )
-    if (projectNumber == null) {
-        return {
-            success: false,
-            error: 'Missing project_number. Cross-tenant queries without project_number are not allowed.',
-            code: 'VALIDATION_ERROR',
-            category: 'validation',
-            suggestion:
-                "🛠️ AUTONOMOUS HEALING: Specify a concrete registered workspace_id and project_number. Team DB enforces per-project tenant isolation and rejects workspace_id: '*'; for global audits, iterate Object.entries((await mj.admin.listProjects({})).projects) and call mj.team.teamGetRecent({ workspace_id, project_number, limit: 200 }) per project.",
-            recoverable: true,
-        }
+    if (projectNumber === undefined || projectNumber === null) {
+        return missingTeamProjectNumberError(
+            'Missing project_number. Cross-tenant queries without project_number are not allowed.'
+        )
     }
     const effectiveCursor = cursor ?? (offset > 0 ? encodeCursor({ offset }) : undefined)
     const result = teamDb.searchEntries('', {

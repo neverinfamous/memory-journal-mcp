@@ -1,4 +1,4 @@
-import { QueryError } from '../../types/errors.js'
+import { MemoryJournalMcpError, QueryError } from '../../types/errors.js'
 import { logger } from '../../utils/logger.js'
 import { isMissingTableError } from './schema-errors.js'
 import { getSingleRow, runImmediateWriteTx } from './row-helpers.js'
@@ -13,6 +13,18 @@ function parseTeamRole(raw: unknown): TeamRole {
         if (matched !== undefined) return matched
     }
     throw new QueryError(`Invalid team member role in database: ${String(raw)}`)
+}
+
+function duplicateMemberError(author: string): MemoryJournalMcpError {
+    return new MemoryJournalMcpError(
+        `Failed to add team member: Member already exists (${author})`,
+        'CONFLICT',
+        'conflict',
+        {
+            suggestion: 'Use team_update_member_role to change an existing member role.',
+            recoverable: false,
+        }
+    )
 }
 
 export class MembersManager {
@@ -74,9 +86,7 @@ export class MembersManager {
                         )
                         .get(author)
                     if (existing !== undefined) {
-                        throw new QueryError(
-                            `Failed to add team member: Member already exists (${author})`
-                        )
+                        throw duplicateMemberError(author)
                     }
                     insertedRow = nativeDb
                         .prepare<unknown[], Record<string, unknown>>(
@@ -94,9 +104,7 @@ export class MembersManager {
                 }
                 const existing = this.getMember(author)
                 if (existing) {
-                    throw new QueryError(
-                        `Failed to add team member: Member already exists (${author})`
-                    )
+                    throw duplicateMemberError(author)
                 }
                 if (nativeDb !== undefined) {
                     insertedRow = nativeDb
@@ -124,7 +132,10 @@ export class MembersManager {
             }
             return member
         } catch (error) {
-            if (error instanceof QueryError) throw error
+            if (error instanceof MemoryJournalMcpError) throw error
+            if (error instanceof Error && error.message.includes('UNIQUE constraint failed')) {
+                throw duplicateMemberError(author)
+            }
             if (error instanceof Error) {
                 throw new QueryError(`Failed to add team member: ${error.message}`)
             }
@@ -186,7 +197,7 @@ export class MembersManager {
             this.invalidateCache()
             return true
         } catch (error) {
-            if (error instanceof QueryError) throw error
+            if (error instanceof MemoryJournalMcpError) throw error
             if (error instanceof Error) {
                 throw new QueryError(`Failed to remove team member: ${error.message}`)
             }
@@ -250,7 +261,7 @@ export class MembersManager {
             this.db.run(sql, [newRole, author])
             return this.getMember(author)
         } catch (error) {
-            if (error instanceof QueryError) {
+            if (error instanceof MemoryJournalMcpError) {
                 throw error
             }
             if (error instanceof Error) {

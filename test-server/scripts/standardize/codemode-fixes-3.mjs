@@ -30,11 +30,23 @@ export function applyCodemodeFixes3(file, fixedContent) {
         '- **Numeric & monotonic bounds:** `maxCount` rejects `0`, `-1`, `\'abc\'`, and `> 10000` (`> 5000` for `getUnreleasedCommits`); `checkEntryStaleness` rejects `entry_id <= 0`, non-integer `entry_id`, `entry_ids: []` / `> 25`, invalid `status_filter`, mutual-exclusion combos (`entry_id` + `entry_ids` or `status_filter`, `entry_ids` + `status_filter`), `limit <= 0`, and `limit > 50`; `recordAuditRun` rejects `outcome: "converged"` with `pass_count: 1` or non-zero `open_counts` (including `low`), `outcome: "findings_open"` with zero `open_counts`, and foreign/missing `entry_id` (`RESOURCE_NOT_FOUND`), auto-infers `tier: "domain"` for built-in `KNOWN_DOMAIN_AUDIT_SET` slugs (`test-audit`, `dynamic-test`, `fuzz-test`, etc.), and normalizes `open_counts.medium` → `moderate`; `listAuditRuns` rejects `limit: 0` / `501`, invalid `head_sha` (`"not-a-sha"`, `"abc"`), and invalid `since` values (`"2026-02-30"`, `"bad-date"`).'
       )
       .replace(
+        /\| Analyze commit pattern\s*\|[^\n]+/,
+        '| Analyze commit pattern| `mj.git.analyzeCommitPatterns({ maxCount: 30 })`                                       | Returns commit analytics under `analysis` (`totalCommits: 30`, `byType`, `byAuthor`, `byCategory`, `totalInsertions`, `totalDeletions`, `totalImpact`) |'
+      )
+      .replace(
         /- \*\*String & git safety guards:\*\* [^\n]+/,
-        '- **String & git safety guards:** `searchCommits` rejects empty or missing `query` (`>= 1` char); `getCommitHistory` / `getReleaseInfo` reject leading-hyphen `ref` values (`--exec=...`, `--help`) and path traversal (`../../etc/passwd`); `recordAuditRun` / `listAuditRuns` reject invalid `model` (control chars, blank/whitespace, `> 128` chars); `recordAuditRun` / `getAuditTrust` reject unresolvable `head_sha` and unsafe `scope_paths`/`paths` (`../etc`, `//server/share`, `file:ads`); unregistered `workspace_id: "test-ws"` rejects instead of falling back to `process.cwd()`.'
+        '- **String & git safety guards:** `searchCommits` rejects empty or missing `query` (`>= 1` char); `getCommitHistory` / `getReleaseInfo` reject leading-hyphen `ref` values (`--exec=...`, `--help`) and path traversal (`../../etc/passwd`); `recordAuditRun` / `listAuditRuns` reject invalid `model` (control chars, blank/whitespace, `> 128` chars); `recordAuditRun` / `getAuditTrust` reject unresolvable `head_sha` and unsafe `scope_paths`/`paths` (`../etc`, `//server/share`, `file:ads`); unregistered `workspace_id: "test-ws"` rejects on git history/staleness/`recordAuditRun` (and returns `mode: "db_only", git_available: false, head_sha: null` on `getAuditTrust`) instead of falling back to `process.cwd()`.'
       );
   }
   if (file === 'test-cm-team-vector-errors-part-2.md') {
+    fixedContent = fixedContent.replace(
+      /\*\*Scope:\*\* 1 tool \(`mj_execute_code`\), Phase 28\.10–28\.11 — ~10 test cases covering team vector operations, insights, and cross-tool structured error verification via Code Mode\./,
+      '**Scope:** 1 tool (`mj_execute_code`), Phase 28.10 — 18 cross-tool error path checks via Code Mode.'
+    );
+    fixedContent = fixedContent.replace(
+      /- `team_rebuild_vector_index` indexes team entries via Code Mode\r?\n- `team_get_vector_index_stats` returns vector stats via Code Mode\r?\n- `team_semantic_search\(workspace_id: "test-ws"\)` with threshold filtering works via Code Mode\r?\n- `team_add_to_vector_index\(workspace_id: "test-ws"\)` succeeds for existing, errors for nonexistent via Code Mode\r?\n- `team_get_cross_project_insights` returns schema-compliant response via Code Mode\r?\n/,
+      ''
+    );
     fixedContent = fixedContent.replace(
       /\/\/ Test code — batch error path testing \(Execute with mj_execute_code repo parameter: 'memory-journal-mcp'\):/,
       '// Test code — batch error path testing (Execute with mj_execute_code workspace_id: "test-ws", project_number: 999):'

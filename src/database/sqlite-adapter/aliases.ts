@@ -1,4 +1,4 @@
-import { QueryError, ValidationError } from '../../types/errors.js'
+import { MemoryJournalMcpError, QueryError, ValidationError } from '../../types/errors.js'
 import { effectiveWorkspace } from '../workspace-scope.js'
 import { isForbiddenProjectKey } from '../../utils/write-scope.js'
 import { isMissingTableError } from './schema-errors.js'
@@ -76,11 +76,14 @@ export class AliasManager {
             }
             return this.mapToAuthorAlias(row)
         } catch (error) {
-            if (error instanceof QueryError) {
+            if (error instanceof MemoryJournalMcpError) {
                 throw error
             }
             if (error instanceof Error && error.message.includes('UNIQUE constraint failed')) {
-                throw new QueryError(`Alias '${alias}' already exists`)
+                throw new MemoryJournalMcpError(`Alias '${alias}' already exists`, 'CONFLICT', 'conflict', {
+                    suggestion: 'Choose a different alias or remove the existing alias first.',
+                    recoverable: false,
+                })
             }
             if (error instanceof Error) {
                 throw new QueryError(`Failed to add author alias: ${error.message}`)

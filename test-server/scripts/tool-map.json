@@ -793,7 +793,6 @@
     "team_get_cross_project_insights": [
       "test-cm-error-matrix-part-4a.md",
       "test-cm-team-vector-errors-part-1.md",
-      "test-cm-team-vector-errors-part-2.md",
       "test-seed.md",
       "test-team-analytics.md",
       "test-tool-group-team-part2.md",
@@ -836,7 +835,6 @@
     "team_get_vector_index_stats": [
       "test-cm-error-matrix-part-4a.md",
       "test-cm-team-vector-errors-part-1.md",
-      "test-cm-team-vector-errors-part-2.md",
       "test-team-vector.md",
       "test-tool-group-team-part3.md",
       "test-usability-team-vector-part1.md"
@@ -907,7 +905,6 @@
     ],
     "team_rebuild_vector_index": [
       "test-cm-team-vector-errors-part-1.md",
-      "test-cm-team-vector-errors-part-2.md",
       "test-team-vector.md",
       "test-tool-group-team-part1.md",
       "test-usability-team-vector-part2.md"
@@ -958,7 +955,6 @@
     "team_semantic_search": [
       "test-cm-error-matrix-part-4a.md",
       "test-cm-team-vector-errors-part-1.md",
-      "test-cm-team-vector-errors-part-2.md",
       "test-team-vector.md",
       "test-tool-group-team-part4.md",
       "test-usability-team-vector-part2.md"

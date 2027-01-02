@@ -144,10 +144,15 @@ export function applyCodemodeFixes1(file, fixedContent) {
   }
 
   if (file === 'test-cm-error-matrix-part-3.md') {
-    fixedContent = fixedContent.replace(
-      /mj\.github\.getKanbanBoard\(\{\s*workspace_id:\s*99999\s*\}\)/g,
-      'mj.github.getKanbanBoard({ project_number: 99999 })'
-    );
+    fixedContent = fixedContent
+      .replace(
+        '# Re-Test memory-journal-mcp — Code Mode: Error Matrix & Zod Sweeps (Part 2)',
+        '# Re-Test memory-journal-mcp — Code Mode: Error Matrix & Zod Sweeps (Part 3)'
+      )
+      .replace(
+        /mj\.github\.getKanbanBoard\(\{\s*workspace_id:\s*99999\s*\}\)/g,
+        'mj.github.getKanbanBoard({ project_number: 99999 })'
+      );
   }
   if (file === 'test-cm-hallucination-smoothing-part-1.md') {
     fixedContent = fixedContent

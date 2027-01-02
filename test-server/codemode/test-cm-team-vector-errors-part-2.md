@@ -2,7 +2,7 @@
 
 Test team vector search, cross-project insights, and comprehensive cross-tool error path verification through Code Mode.
 
-**Scope:** 1 tool (`mj_execute_code`), Phase 28.10–28.11 — ~10 test cases covering team vector operations, insights, and cross-tool structured error verification via Code Mode.
+**Scope:** 1 tool (`mj_execute_code`), Phase 28.10 — 18 cross-tool error path checks via Code Mode.
 
 **Prerequisites:**
 
@@ -190,10 +190,5 @@ return { cleaned: results.length, details: results }
 
 > **Important:** Copy these success criteria into your internal task artifact and track your progress there. Do not check off items in this file.
 
-- `team_rebuild_vector_index` indexes team entries via Code Mode
-- `team_get_vector_index_stats` returns vector stats via Code Mode
-- `team_semantic_search(workspace_id: "test-ws")` with threshold filtering works via Code Mode
-- `team_add_to_vector_index(workspace_id: "test-ws")` succeeds for existing, errors for nonexistent via Code Mode
-- `team_get_cross_project_insights` returns schema-compliant response via Code Mode
 - All 18 cross-tool error paths return structured handler errors (not raw throws) through Code Mode
 - All test entries cleaned up after Phase 28

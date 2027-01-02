@@ -13,6 +13,7 @@ import {
     TeamLinkEntriesSchema,
     TeamLinkEntriesSchemaMcp,
 } from '../../src/handlers/tools/team/schemas/analytics-vector-schemas.js'
+import { missingTeamProjectNumberError } from '../../src/handlers/tools/team/helpers.js'
 import { requestContextStorage } from '../../src/utils/request-context.js'
 import { isRecord } from '../../src/utils/type-guards.js'
 
@@ -501,6 +502,13 @@ describe('Team Relationship Tool Handlers', () => {
             assertAllMcpFieldsDescribed(TeamLinkEntriesSchemaMcp)
             const parsed = TeamLinkEntriesSchemaMcp.parse({ from_entry_id: 1, to_entry_id: 2 })
             expect(parsed.relationship_type).toBeUndefined()
+        })
+
+        it('missingTeamProjectNumberError suggestion states explicit project_number requirement without rejecting wildcard unconditionally', () => {
+            const err = missingTeamProjectNumberError()
+            expect(err.code).toBe('VALIDATION_ERROR')
+            expect(err.suggestion).toContain('requires an explicit project_number')
+            expect(err.suggestion).not.toContain("rejects workspace_id: '*'")
         })
     })
 })

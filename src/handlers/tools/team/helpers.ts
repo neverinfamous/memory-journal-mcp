@@ -104,7 +104,7 @@ export function triggerTeamNotifications(context: ToolContext): void {
     }
 }
 
-/** Structured error response for missing required team project_number. */
+/** Build a structured VALIDATION_ERROR response for missing required team project_number, with an optional error override. */
 export function missingTeamProjectNumberError(
     error = 'Missing project_number. You MUST provide a valid project_number (e.g., 1) or configure DEFAULT_PROJECT_NUMBER on the server.'
 ): {
@@ -121,14 +121,14 @@ export function missingTeamProjectNumberError(
         code: 'VALIDATION_ERROR',
         category: 'validation',
         suggestion:
-            "🛠️ AUTONOMOUS HEALING: Specify a concrete registered workspace_id and project_number (or configure DEFAULT_PROJECT_NUMBER). Team DB enforces per-project tenant isolation and rejects workspace_id: '*'; for global audits, iterate Object.entries((await mj.admin.listProjects({})).projects) and call mj.team.teamGetRecent({ workspace_id, project_number, limit: 200 }) per project instead of probing sequential IDs.",
+            "🛠️ AUTONOMOUS HEALING: Specify a concrete registered workspace_id and project_number (or configure DEFAULT_PROJECT_NUMBER for omitted unowned default scope). Team DB enforces per-project tenant isolation and requires an explicit project_number (workspace_id: '*' alone cannot resolve a project); for global audits, iterate Object.entries((await mj.admin.listProjects({})).projects) and call mj.team.teamGetRecent({ workspace_id, project_number: cfg.project_number, limit: 200 }) per project instead of probing sequential IDs.",
         recoverable: true,
     }
 }
 
 /**
  * Derive the project number for a team tool call. A registered workspace keeps its
- * registry project; wildcard `'*'`, explicit `'default'`, and unregistered named workspaces
+ * registry project; blank `''`, wildcard `'*'`, explicit `'default'`, and unregistered named workspaces
  * never inherit `defaultProjectNumber` (only an omitted workspace resolving to `'default'`
  * falls back to an unowned `defaultProjectNumber`).
  */
@@ -140,7 +140,7 @@ export function resolveTeamProjectNumber(
 ): number | null | undefined {
     const trimmed = wsId.trim()
     if (trimmed === '' || trimmed === '*') {
-        // [INVARIANT] The wildcard never inherits the server default project; callers must supply or derive it from the stored entry.
+        // [INVARIANT] Blank or wildcard workspaces never inherit the server default project; callers must supply or derive it from the stored entry.
         return explicitProjectNumber
     }
     const registry = activeProjectRegistry(context.config?.projectRegistry, context.config)
@@ -166,6 +166,7 @@ function filterScopedTeamRelationships(
     effectiveWsId: string
 ): ReturnType<NonNullable<ToolContext['teamDb']>['getRelationships']> {
     const rawRels = teamDb.getRelationships(entryId, effectiveWsId)
+    if (rawRels.length === 0) return rawRels
     const peerIds = [
         ...new Set(
             rawRels.map((rel) => (rel.fromEntryId === entryId ? rel.toEntryId : rel.fromEntryId))
