@@ -62,6 +62,10 @@ export function applyCodemodeFixes1(file, fixedContent) {
       '  allSections: !!all,',
       "  allSections: all.success !== false && typeof all.stars === 'number',"
     );
+    fixedContent = fixedContent.replace(
+      'query: "CM4 Test: Code Mode Issue", mode: "fts", is_personal: true, include_team: false, limit: 10',
+      'query: "CM4 Test: Code Mode Issue", mode: "fts", include_team: false, limit: 10'
+    );
   }
   if (file === 'test-cm-kanban-lifecycle.md') {
     fixedContent = fixedContent.replace(
