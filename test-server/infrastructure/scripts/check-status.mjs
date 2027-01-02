@@ -105,16 +105,18 @@ function parseExpectedContainers() {
 }
 
 async function checkHttpEndpoint(label, url, fallbackContainer = null, fallbackArgs = []) {
-    const maxAttempts = 3;
+    // [INVARIANT]: Progressive 503 backoff (1s, 2s, 3s = 6s window) covers transient Loki /ready checks without delaying healthy 200 probes.
+    const maxAttempts = 4;
     for (let attempt = 1; attempt <= maxAttempts; attempt++) {
         try {
             const res = await fetch(url, { signal: AbortSignal.timeout(4000) });
+            await res.body?.cancel().catch(() => {});
             if (res.ok) {
                 console.log(`✅ ${label.padEnd(24)} : HTTP ${res.status} (${url})`);
                 return { ok: true, usedFallback: false };
             }
             if (res.status === 503 && attempt < maxAttempts) {
-                await new Promise((r) => setTimeout(r, 1000));
+                await new Promise((r) => setTimeout(r, attempt * 1000));
                 continue;
             }
             console.log(`❌ ${label.padEnd(24)} : HTTP ${res.status} (${url})`);
@@ -288,6 +290,7 @@ if (promStatus.ok) {
             if (targetsRes.ok) {
                 payload = await targetsRes.json();
             } else {
+                await targetsRes.body?.cancel().catch(() => {});
                 console.log(
                     `⚠️ ${'Prometheus Targets'.padEnd(24)} : HTTP ${targetsRes.status} querying /api/v1/targets`
                 );
