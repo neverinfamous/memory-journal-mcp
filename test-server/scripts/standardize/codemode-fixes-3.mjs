@@ -98,6 +98,15 @@ export function applyCodemodeFixes3(file, fixedContent) {
         'planAllSuccess: planAll.success === true && planAll.workspaceId === "*" && typeof planAll.anchorBacklog?.totalPending === "number" && typeof planAll.anchorBacklog?.totalStale === "number" && typeof planAll.anchorBacklog?.byWorkspace === "object",'
       );
     }
+    fixedContent = fixedContent
+      .replace(
+        'const planAll = await mj.admin.getConsolidationPlan({})',
+        'const planAll = await mj.admin.getConsolidationPlan({ workspace_id: "*" })'
+      )
+      .replace(
+        'for `{ workspace_id: "test-ws" }` and `{}` and rejects',
+        'for `{ workspace_id: "test-ws" }` and `{ workspace_id: "*" }` (explicit wildcard required when outer `mj_execute_code` binds `workspace_id`) and rejects'
+      );
     const section275New = '### 27.5 Runtime Configuration\n\n> [!NOTE]\n> `mj.admin.updateConfiguration(...)` requires `--codemode-internal-full-access` inside `mj_execute_code`: expect `success === true` when enabled, and structured `PERMISSION_DENIED` referencing `update_configuration` when disabled.\n\n```javascript\n// Test code:\n// Change config\nconst configChange = await mj.admin.updateConfiguration({\n  briefing_entries: 3,\n  briefing_graph: false\n})\n\n// Revert config\nconst revertChange = await mj.admin.updateConfiguration({\n  briefing_entries: 10,\n  briefing_graph: true\n})\n\nconst fullAccessBlocked =\n  configChange.code === "PERMISSION_DENIED" &&\n  revertChange.code === "PERMISSION_DENIED" &&\n  configChange.error?.includes("update_configuration") === true &&\n  revertChange.error?.includes("update_configuration") === true\nreturn {\n  configChangeSuccess: configChange.success === true || fullAccessBlocked,\n  configChangeKeys: (configChange.updated?.includes("briefing_entries") && configChange.updated?.includes("briefing_graph")) || fullAccessBlocked,\n  revertSuccess: revertChange.success === true || fullAccessBlocked\n}\n```';
     fixedContent = fixedContent
       .replace(/### 27\.5 Runtime Configuration[\s\S]*?(?=\n\n\| Check\s+\|)/, section275New)

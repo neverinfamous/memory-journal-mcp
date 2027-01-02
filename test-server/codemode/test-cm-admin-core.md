@@ -151,7 +151,7 @@ const optBadThreshold = await mj.admin.optimizeDatabase({
 
 // getConsolidationPlan (happy path + boundary checks)
 const planWs = await mj.admin.getConsolidationPlan({ workspace_id: "test-ws" })
-const planAll = await mj.admin.getConsolidationPlan({})
+const planAll = await mj.admin.getConsolidationPlan({ workspace_id: "*" })
 const planBlankWs = await mj.admin.getConsolidationPlan({ workspace_id: "   " })
 const planBadOlder = await mj.admin.getConsolidationPlan({ older_than_days: 366 })
 const planBadOrphan = await mj.admin.getConsolidationPlan({ orphan_window_days: 91 })
@@ -195,4 +195,4 @@ return {
 - `markAnchorsStale` successfully marks anchors as stale/invalidated (returning 1-hop `impacted_entries` on `invalidated` transitions) or safely ignores missing entries
 - `runAutoPrune` executes dry-run successfully and returns stats
 - `optimizeDatabase` executes `dry_run: true` returning integrity/FK/WAL/freelist stats and rejects invalid `freelist_threshold` values
-- `getConsolidationPlan` returns read-only consolidation plan for `{ workspace_id: "test-ws" }` and `{}` and rejects blank `workspace_id` / out-of-range bounds (`older_than_days`, `orphan_window_days`, `sample_limit`)
+- `getConsolidationPlan` returns read-only consolidation plan for `{ workspace_id: "test-ws" }` and `{ workspace_id: "*" }` (explicit wildcard required when outer `mj_execute_code` binds `workspace_id`) and rejects blank `workspace_id` / out-of-range bounds (`older_than_days`, `orphan_window_days`, `sample_limit`)
