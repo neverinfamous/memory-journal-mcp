@@ -1242,20 +1242,29 @@ describe('ConfigManager & Configuration Tools', () => {
             expect(diskYaml.endsWith('\n')).toBe(true)
         })
 
-        it('rejects empty and oversized audit_matchers maps in MCP schemas (1..32 keys)', () => {
+        it('defers empty audit_matchers to handler validation and rejects oversized maps in MCP schemas (<= 32 keys)', async () => {
+            const { validateOptionalAuditMatchers } = await import(
+                '../../src/handlers/tools/admin/project-validation-helpers.js'
+            )
+            // Empty `{}` passes MCP schema so handler-side validateOptionalAuditMatchers returns a structured VALIDATION_ERROR.
             expect(
                 RegisterProjectSchemaMcp.safeParse({
                     name: 'alpha',
                     absolute_path: tmpDir,
                     audit_matchers: {},
                 }).success
-            ).toBe(false)
+            ).toBe(true)
             expect(
                 UpdateProjectSchemaMcp.safeParse({
                     name: 'alpha',
                     audit_matchers: {},
                 }).success
-            ).toBe(false)
+            ).toBe(true)
+            const emptyCheck = validateOptionalAuditMatchers({})
+            expect(emptyCheck.matchers).toBeUndefined()
+            expect(emptyCheck.error?.['success']).toBe(false)
+            expect(emptyCheck.error?.['code']).toBe('VALIDATION_ERROR')
+
             const tooMany: Record<string, string[]> = {}
             for (let i = 0; i < 33; i++) {
                 tooMany[`custom-audit-${String(i)}`] = ['src']
@@ -1273,6 +1282,9 @@ describe('ConfigManager & Configuration Tools', () => {
                     audit_matchers: { 'doc-audit': ['docs'] },
                 }).success
             ).toBe(true)
+            expect(validateOptionalAuditMatchers({ 'doc-audit': ['docs'] }).matchers).toEqual({
+                'doc-audit': ['docs'],
+            })
         })
 
         it('strips legacy id when updating project_number so get_project does not match stale id', async () => {
